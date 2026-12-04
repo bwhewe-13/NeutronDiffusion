@@ -20,6 +20,9 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.23455568
     description: Version 1.1.0.
+  - type: doi
+    value: 10.5281/zenodo.24844565
+    description: Version 1.2.0.
 version: 1.2.0
 date-released: 2026-12-04
 abstract: >-
