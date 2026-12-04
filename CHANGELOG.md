@@ -22,6 +22,14 @@ All notable changes to ndiffusion are recorded here. The format follows
   still swept by block Gauss-Seidel; each group's spatial solve is
   Jacobi-preconditioned CG instead of a line or point sweep, and `omega` is not
   used by it.
+- Five new examples: BIBLIS assembly powers, the flux and importance of the
+  IAEA core, the TWIGL step and ramp transients against the POLCA-T reference,
+  a source-driven subcritical sphere, and a 618-group plutonium sphere in a
+  polyethylene reflector. The 618-group example reads cross-section libraries
+  that are not in the repository, so like the C5G7 quarter core it is not run
+  in CI or the documentation build, and its figure is pre-rendered.
+- `examples/c5g7_quarter_core.py --plot-groups` plots all seven group fluxes
+  next to the material map.
 
 ### Changed
 
@@ -34,8 +42,8 @@ All notable changes to ndiffusion are recorded here. The format follows
   fixed-source problem, 3x over SOR at `omega = 1.8` on 80 x 80 triangles - and
   needs no `omega`. The exception is a transient at small `dt`, where the sweeps
   end after a few cheap passes: there CG costs 3-5x more per step, because it
-  converges each step. On the k-eigenvalue solvers
-  `NDIFFUSION_KEIG_CG=0` selects Gauss-Seidel when `use_cg` is not given.
+  converges each step. On the k-eigenvalue solvers `NDIFFUSION_KEIG_CG=0`
+  selects Gauss-Seidel when `use_cg` is not given.
 
 ### Fixed
 
