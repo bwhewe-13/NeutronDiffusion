@@ -3,6 +3,56 @@
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.collections import PolyCollection
+from matplotlib.colors import LinearSegmentedColormap
+
+# ---------------------------------------------------------------------------
+# House style for the benchmark examples: one blue ramp for every magnitude
+# (flux, power, importance), a fixed categorical order for lines and overlays,
+# and hairline chrome that stays out of the way.
+# ---------------------------------------------------------------------------
+INK, INK2 = "#191919", "#666666"
+AXIS, NEUTRAL = "#c2c2c2", "#efefef"
+SERIES = ["#257de0", "#f47230", "#00b894"]     # blue, orange, aqua - always in this order
+FLUX = LinearSegmentedColormap.from_list("ndiffusion_flux", [
+    "#f5f9fe", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced",
+    "#2370cd", "#1757ac", "#0f4a96", "#0e3d7e"])
+
+
+def use_style():
+    """Apply the house style to every figure that follows."""
+    plt.rcParams.update({
+        "font.size": 9.5,
+        "axes.titlesize": 10.5,
+        "axes.titleweight": "bold",
+        "axes.titlelocation": "left",
+        "axes.edgecolor": AXIS,
+        "axes.labelcolor": INK2,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "grid.color": "#e7e7e7",
+        "grid.linewidth": 0.6,
+        "xtick.color": INK2,
+        "ytick.color": INK2,
+        "text.color": INK,
+        "legend.frameon": False,
+    })
+
+
+def frameless(ax):
+    """Drop the frame and tick marks of a map, keeping the tick labels."""
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.tick_params(length=0)
+
+
+def colorbar(mappable, ax, label, **kwargs):
+    """A slim, outline-free colorbar beside *ax*."""
+    kwargs = {"shrink": 0.82, "pad": 0.03, "aspect": 28, **kwargs}
+    cb = ax.figure.colorbar(mappable, ax=ax, **kwargs)
+    cb.outline.set_visible(False)
+    cb.ax.tick_params(length=0)
+    cb.set_label(label, color=INK2)
+    return cb
 
 
 def centers(edges):
