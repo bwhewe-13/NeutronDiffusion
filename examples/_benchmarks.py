@@ -83,7 +83,7 @@ def solve_twigl(h):
     zero = [nd.BoundaryCondition(A=1.0, B=0.0)] * 2
     return nd.KEigenSolver2D(nd.materials.TWIGL.materials(), mmap, edges, edges,
                              nd.Geometry2D.XY, zero, zero, epsilon=1e-9,
-                             max_outer=2000, max_inner=200, use_cg=True).solve()
+                             max_outer=2000, max_inner=200).solve()
 
 
 # IAEA block edges (cm) and 9 x 9 region map, row 0 at the bottom; 1 = outer
@@ -121,8 +121,8 @@ def solve_iaea(h):
     bc = [refl, refl, nd.BoundaryCondition(A=0.4692, B=2.0),
           nd.BoundaryCondition(A=0.4692, B=0.3)]
     return nd.KEigenSolverUnstructured2D(nd.materials.IAEA.materials(), iaea_mesh(h), bc,
-                                         epsilon=1e-9, max_outer=2000, max_inner=200,
-                                         use_cg=True).solve()
+                                         epsilon=1e-9, max_outer=2000,
+                                         max_inner=200).solve()
 
 
 def biblis_mesh(cells_per_assembly):
@@ -143,5 +143,5 @@ def solve_biblis(cells_per_assembly):
     bc = [vacuum[0], vacuum[1], vacuum[0], vacuum[1]]
     return nd.KEigenSolverUnstructured2D(nd.materials.BIBLIS.materials(),
                                          biblis_mesh(cells_per_assembly), bc,
-                                         epsilon=1e-9, max_outer=2000, max_inner=200,
-                                         use_cg=True).solve()
+                                         epsilon=1e-9, max_outer=2000,
+                                         max_inner=200).solve()
