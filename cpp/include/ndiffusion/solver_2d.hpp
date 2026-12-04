@@ -241,6 +241,8 @@ public:
      * @param source External source at t = 0 per unit volume,
      *        `[nx*ny * n_groups]` row-major, held until changed (see
      *        `set_source`).  Empty (the default) means none.
+     * @param use_cg Within-group solver of each sweep: true = Jacobi-
+     *        preconditioned CG, false = line-TDMA Gauss-Seidel.
      * @throws std::invalid_argument if `theta` is outside `[0.5, 1]`, or on any
      *         of the usual shape and validation failures.
      */
@@ -261,7 +263,8 @@ public:
         double theta     = 1.0,
         std::vector<BoundaryCondition> bc_x_left   = {},
         std::vector<BoundaryCondition> bc_y_bottom = {},
-        std::vector<double>            source      = {}
+        std::vector<double>            source      = {},
+        bool   use_cg    = false
     );
 
     /**
@@ -381,6 +384,7 @@ private:
     bool   verbose_;
     DelayedNeutronData             delayed_;
     double theta_;
+    bool   use_cg_;
 
     int nx_, ny_, groups_;
     double time_;
@@ -416,6 +420,10 @@ private:
     // Per-cell volumes (for the time-absorption term 1/(v_g*dt)*vol).
     std::vector<double> vol_; ///< Cell volumes [nx_ * ny_]
 
+    /// Symmetrized coefficients for the CG path (see KEigenSolver2D); the
+    /// time-absorption term is added to the diagonal per step.
+    std::vector<double> aWs_, aEs_, aSs_, aNs_, diags_;
+
     /// @return true if the inner iteration met epsilon; `residual` gets the
     ///         final relative change either way.
     bool solve_step(const std::vector<double>& phi_old,
@@ -450,6 +458,10 @@ private:
  *
  * Every edge takes a Robin BC per group; left (x=0) and bottom (y=0) default
  * to reflective.
+ *
+ * Groups are swept by block Gauss-Seidel.  Within a group the spatial solve is
+ * either line-TDMA Gauss-Seidel or, with `use_cg`, matrix-free
+ * Jacobi-preconditioned CG on the symmetrized operator, as in KEigenSolver2D.
  */
 class FixedSourceSolver2D {
 public:
@@ -462,12 +474,14 @@ public:
      * @param bc_x       Robin BC for the right x-face, one entry per energy group.
      * @param bc_y       Robin BC for the top y-face, one entry per energy group.
      * @param epsilon    Convergence tolerance on the flux change norm.
-     * @param max_inner  Maximum Gauss-Seidel iterations.
+     * @param max_inner  Maximum sweeps over the energy groups.
      * @param verbose    Print iteration diagnostics if true.
      * @param bc_x_left  Robin BC for the left x-face, one entry per energy
      *                   group; empty (the default) means reflective.
      * @param bc_y_bottom Robin BC for the bottom y-face, likewise.  In RZ it
      *                   must stay reflective when the mesh starts at r = 0.
+     * @param use_cg     Within-group solver: true = Jacobi-preconditioned CG,
+     *                   false = line-TDMA Gauss-Seidel.
      */
     FixedSourceSolver2D(
         Materials                      mats,
@@ -481,7 +495,8 @@ public:
         int    max_inner = 200,
         bool   verbose   = false,
         std::vector<BoundaryCondition> bc_x_left   = {},
-        std::vector<BoundaryCondition> bc_y_bottom = {}
+        std::vector<BoundaryCondition> bc_y_bottom = {},
+        bool   use_cg    = false
     );
 
     /**
@@ -508,11 +523,24 @@ private:
     double epsilon_;
     int    max_inner_;
     bool   verbose_;
+    bool   use_cg_;
 
     int nx_, ny_, groups_;
 
     std::vector<double> a_W_, a_E_, a_S_, a_N_, diag_;
     std::vector<double> ghost_diag_, ghost_lower_;
+
+    /// Symmetrized coefficients for the CG path (see KEigenSolver2D).
+    std::vector<double> vol_, aWs_, aEs_, aSs_, aNs_, diags_;
+
+    /// Line-TDMA Gauss-Seidel sweeps on the internal-layout source; returns
+    /// the sweep count and sets `residual` to the last relative change.
+    int solve_gs(const std::vector<double>& src, std::vector<double>& phi,
+                 double& residual) const;
+    /// CG group sweeps; same contract, and `cg_ok` reports whether every
+    /// within-group solve of the last sweep met its tolerance.
+    int solve_cg(const std::vector<double>& src, std::vector<double>& phi,
+                 double& residual, bool& cg_ok) const;
 };
 
 // ============================================================================
@@ -666,6 +694,8 @@ public:
      * @param source External source at t = 0 per unit volume,
      *        `[n_cells * n_groups]` row-major, held until changed (see
      *        `set_source`).  Empty (the default) means none.
+     * @param use_cg Within-group solver of each sweep: true = Jacobi-
+     *        preconditioned CG, false = point Gauss-Seidel.
      * @throws std::invalid_argument if `theta` is outside `[0.5, 1]`, or on any
      *         of the usual shape and validation failures.
      */
@@ -680,7 +710,8 @@ public:
         DelayedNeutronData             delayed = {},
         std::vector<double>            initial_precursors = {},
         double theta     = 1.0,
-        std::vector<double>            source = {}
+        std::vector<double>            source = {},
+        bool   use_cg    = false
     );
 
     /**
@@ -797,6 +828,7 @@ private:
     bool   verbose_;
     DelayedNeutronData             delayed_;
     double theta_;
+    bool   use_cg_;
 
     int n_cells_, groups_;
     double time_;
@@ -861,7 +893,8 @@ private:
  * @brief Matrix-free 2-D multigroup neutron diffusion fixed-source solver
  *        on an unstructured triangular/quadrilateral mesh.
  *
- * Solves  A phi = q  using point Gauss-Seidel.
+ * Solves  A phi = q  by point SOR, or with `use_cg` by block Gauss-Seidel over
+ * the groups with each within-group system solved by Jacobi-preconditioned CG.
  *
  * Source layout: [n_cells * n_groups], row-major: `source[c*G+g]`.
  * Values are volumetric; the solver multiplies by cell_area internally
@@ -883,8 +916,10 @@ public:
      *                   correction is lagged, so a non-orthogonal mesh can
      *                   diverge at a smaller omega (above ~1.85 on right
      *                   triangles); the solve then stops early, warns and
-     *                   returns converged = false.
+     *                   returns converged = false.  Not used by the CG path.
      * @param verbose    Print iteration diagnostics if true.
+     * @param use_cg     Within-group solver: true = Jacobi-preconditioned CG,
+     *                   false = point SOR with relaxation `omega`.
      */
     FixedSourceSolverUnstructured2D(
         Materials                      mats,
@@ -893,7 +928,8 @@ public:
         double epsilon   = 1e-8,
         int    max_inner = 200,
         double omega     = 1.0,
-        bool   verbose   = false
+        bool   verbose   = false,
+        bool   use_cg    = false
     );
 
     /**
@@ -918,6 +954,7 @@ private:
     int    max_inner_;
     double omega_;
     bool   verbose_;
+    bool   use_cg_;
 
     int n_cells_, groups_;
 
@@ -932,4 +969,13 @@ private:
 
     void preprocess_mesh();
     void build_diagonals();
+    /// Point SOR sweeps on the volume-integrated source; returns the sweep
+    /// count, sets `residual` to the last relative change and `diverged` if
+    /// the sweeps were stopped for growing.
+    int solve_sor(const std::vector<double>& src, std::vector<double>& phi,
+                  double& residual, double& best, bool& diverged) const;
+    /// CG group sweeps; `cg_ok` reports whether every within-group solve of
+    /// the last sweep met its tolerance.
+    int solve_cg(const std::vector<double>& src, std::vector<double>& phi,
+                 double& residual, bool& cg_ok) const;
 };

@@ -16,6 +16,12 @@ All notable changes to ndiffusion are recorded here. The format follows
   varying source is second order at `theta = 0.5`. `run(dt, n_steps, source)`
   also takes a callable `source(t)`, evaluated at each step's end time. Without
   a source every step is bit-for-bit what it was.
+- The within-group CG inner solver (`use_cg`) of the 2-D k-eigenvalue solvers
+  in `FixedSourceSolver2D`, `FixedSourceSolverUnstructured2D`,
+  `TimeDependentSolver2D` and `TimeDependentSolverUnstructured2D`. Groups are
+  still swept by block Gauss-Seidel; each group's spatial solve is
+  Jacobi-preconditioned CG instead of a line or point sweep, and `omega` is not
+  used by it.
 
 ## [1.1.0] - 2026-10-18
 

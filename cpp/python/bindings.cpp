@@ -671,7 +671,7 @@ PYBIND11_MODULE(_core, m) {
                          DelayedNeutronData delayed, py::handle initial_precursors,
                          double theta, std::vector<BoundaryCondition> bc_x_left,
                          std::vector<BoundaryCondition> bc_y_bottom,
-                         py::handle source) {
+                         py::handle source, bool use_cg) {
                  const int cells = static_cast<int>(medium_map.size());
                  auto phi0 = per_cell(initial_flux, cells, mats.n_groups, "initial_flux");
                  auto c0 = per_cell(initial_precursors, cells, delayed.n_precursor,
@@ -682,7 +682,7 @@ PYBIND11_MODULE(_core, m) {
                      std::move(edges_y), geom, std::move(bc_x), std::move(bc_y),
                      std::move(phi0), epsilon, max_inner, verbose, std::move(delayed),
                      std::move(c0), theta, std::move(bc_x_left),
-                     std::move(bc_y_bottom), std::move(q0));
+                     std::move(bc_y_bottom), std::move(q0), use_cg);
              }),
              py::arg("mats"),
              py::arg("medium_map"),
@@ -700,7 +700,8 @@ PYBIND11_MODULE(_core, m) {
              py::arg("theta")        = 1.0,
              py::arg("bc_x_left")    = std::vector<BoundaryCondition>{},
              py::arg("bc_y_bottom")  = std::vector<BoundaryCondition>{},
-             py::arg("source")       = py::none())
+             py::arg("source")       = py::none(),
+             py::arg("use_cg")       = false)
         .def("result", &TimeDependentSolver2D::result,
              "Return the current state as a TimeDependentResult.")
         .def("update_materials", &TimeDependentSolver2D::update_materials,
@@ -751,7 +752,7 @@ PYBIND11_MODULE(_core, m) {
                       std::vector<BoundaryCondition>,
                       double, int, bool,
                       std::vector<BoundaryCondition>,
-                      std::vector<BoundaryCondition>>(),
+                      std::vector<BoundaryCondition>, bool>(),
              py::arg("mats"),
              py::arg("medium_map"),
              py::arg("edges_x"),
@@ -763,7 +764,8 @@ PYBIND11_MODULE(_core, m) {
              py::arg("max_inner") = 200,
              py::arg("verbose")   = false,
              py::arg("bc_x_left")   = std::vector<BoundaryCondition>{},
-             py::arg("bc_y_bottom") = std::vector<BoundaryCondition>{})
+             py::arg("bc_y_bottom") = std::vector<BoundaryCondition>{},
+             py::arg("use_cg")      = false)
         .def("solve", [](const FixedSourceSolver2D& s, py::handle source) {
                  auto q = per_cell(source, s.n_cells(), s.n_groups(), "source");
                  py::gil_scoped_release release;
@@ -832,7 +834,7 @@ PYBIND11_MODULE(_core, m) {
                          std::vector<BoundaryCondition> bc, py::handle initial_flux,
                          double epsilon, int max_inner, bool verbose,
                          DelayedNeutronData delayed, py::handle initial_precursors,
-                         double theta, py::handle source) {
+                         double theta, py::handle source, bool use_cg) {
                  const int cells = cells_of(mesh);
                  auto phi0 = per_cell(initial_flux, cells, mats.n_groups, "initial_flux");
                  auto c0 = per_cell(initial_precursors, cells, delayed.n_precursor,
@@ -841,7 +843,7 @@ PYBIND11_MODULE(_core, m) {
                  return std::make_unique<TimeDependentSolverUnstructured2D>(
                      std::move(mats), std::move(mesh), std::move(bc), std::move(phi0),
                      epsilon, max_inner, verbose, std::move(delayed), std::move(c0),
-                     theta, std::move(q0));
+                     theta, std::move(q0), use_cg);
              }),
              py::arg("mats"),
              py::arg("mesh"),
@@ -853,7 +855,8 @@ PYBIND11_MODULE(_core, m) {
              py::arg("delayed")      = DelayedNeutronData{},
              py::arg("initial_precursors") = py::none(),
              py::arg("theta")        = 1.0,
-             py::arg("source")       = py::none())
+             py::arg("source")       = py::none(),
+             py::arg("use_cg")       = false)
         .def("result", &TimeDependentSolverUnstructured2D::result,
              "Return the current state as a TimeDependentResult.")
         .def("update_materials",
@@ -900,14 +903,15 @@ PYBIND11_MODULE(_core, m) {
         .def(py::init<Materials,
                       UnstructuredMesh2D,
                       std::vector<BoundaryCondition>,
-                      double, int, double, bool>(),
+                      double, int, double, bool, bool>(),
              py::arg("mats"),
              py::arg("mesh"),
              py::arg("bc"),
              py::arg("epsilon")   = 1e-8,
              py::arg("max_inner") = 200,
              py::arg("omega")     = 1.0,
-             py::arg("verbose")   = false)
+             py::arg("verbose")   = false,
+             py::arg("use_cg")    = false)
         .def("solve", [](const FixedSourceSolverUnstructured2D& s, py::handle source) {
                  auto q = per_cell(source, s.n_cells(), s.n_groups(), "source");
                  py::gil_scoped_release release;

@@ -939,6 +939,14 @@ int cg_solve(int n,
     return it;
 }
 
+/// Tolerance of a within-group CG solve, relative to its right-hand side, for a
+/// solver whose own tolerance is `epsilon`.  It sits well below `epsilon`,
+/// because that bounds the sweep-to-sweep change, which is only a proxy for the
+/// error.
+inline double cg_tolerance(double epsilon) {
+    return epsilon * 1e-2 < 1e-9 ? epsilon * 1e-2 : 1e-9;
+}
+
 /// Ends an inner sweep loop once it has hit round-off.
 ///
 /// The k-eigenvalue inner loops stop when the sweep-to-sweep change falls below

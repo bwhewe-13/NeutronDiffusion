@@ -284,6 +284,31 @@ void build_symmetric_coefficients_2d(
     }
 }
 
+// out = A_g v for one group of the symmetrized operator.  `base` is the group's
+// offset into the coupling arrays and `diag` points at its n = nx*ny diagonal
+// entries - diags + base, or a copy with the time-absorption term added.
+void apply_symmetric_2d(int nx, int ny, int base,
+                        const std::vector<double>& aWs,
+                        const std::vector<double>& aEs,
+                        const std::vector<double>& aSs,
+                        const std::vector<double>& aNs,
+                        const double* diag,
+                        const std::vector<double>& v,
+                        std::vector<double>& out) {
+    for (int i = 0; i < nx; ++i) {
+        for (int j = 0; j < ny; ++j) {
+            const int ij   = i * ny + j;
+            const int flat = base + ij;
+            double s = diag[ij] * v[ij];
+            if (i < nx - 1) s -= aEs[flat] * v[(i + 1) * ny + j];
+            if (i > 0)      s -= aWs[flat] * v[(i - 1) * ny + j];
+            if (j < ny - 1) s -= aNs[flat] * v[i * ny + (j + 1)];
+            if (j > 0)      s -= aSs[flat] * v[i * ny + (j - 1)];
+            out[ij] = s;
+        }
+    }
+}
+
 }  // namespace
 
 // ============================================================================
@@ -472,24 +497,13 @@ bool KEigenSolver2D::solve_A_cg(
     // Within-group symmetric operator for group g:  out = A_g * v.
     auto apply_Ag = [this, cells](int g, const std::vector<double>& v,
                                   std::vector<double>& out) {
-        const int base = g * cells;
-        for (int i = 0; i < nx_; ++i) {
-            for (int j = 0; j < ny_; ++j) {
-                const int ij   = i * ny_ + j;
-                const int flat = base + ij;
-                double s = diags_[flat] * v[ij];
-                if (i < nx_ - 1) s -= aEs_[flat] * v[(i + 1) * ny_ + j];
-                if (i > 0)       s -= aWs_[flat] * v[(i - 1) * ny_ + j];
-                if (j < ny_ - 1) s -= aNs_[flat] * v[i * ny_ + (j + 1)];
-                if (j > 0)       s -= aSs_[flat] * v[i * ny_ + (j - 1)];
-                out[ij] = s;
-            }
-        }
+        apply_symmetric_2d(nx_, ny_, g * cells, aWs_, aEs_, aSs_, aNs_,
+                           &diags_[g * cells], v, out);
     };
 
     std::vector<double> rhs_g(cells), x_g(cells), phi_prev;
     const int  max_cg   = 2 * cells + 50;
-    const double cg_tol = std::min(epsilon_ * 1e-2, 1e-9);
+    const double cg_tol = cg_tolerance(epsilon_);
     SweepFloor floor;
 
     for (int sweep = 0; sweep < max_inner_; ++sweep) {
@@ -579,7 +593,8 @@ TimeDependentSolver2D::TimeDependentSolver2D(
     double theta,
     std::vector<BoundaryCondition> bc_x_left,
     std::vector<BoundaryCondition> bc_y_bottom,
-    std::vector<double>            source
+    std::vector<double>            source,
+    bool use_cg
 ):
       mats_      (std::move(mats)),
       medium_map_(std::move(medium_map)),
@@ -595,6 +610,7 @@ TimeDependentSolver2D::TimeDependentSolver2D(
       verbose_   (verbose),
       delayed_   (std::move(delayed)),
       theta_     (theta),
+      use_cg_    (use_cg),
       nx_        (static_cast<int>(edges_x_.size()) - 1),
       ny_        (static_cast<int>(edges_y_.size()) - 1),
       groups_    (mats_.n_groups),
@@ -660,6 +676,11 @@ void TimeDependentSolver2D::build_bands() {
                           nx_, ny_, groups_,
                           a_W_base_, a_E_base_, a_S_base_, a_N_base_, diag_base_,
                           ghost_diag_base_, ghost_lower_base_);
+    build_symmetric_coefficients_2d(vol_, a_W_base_, a_E_base_, a_S_base_,
+                                    a_N_base_, diag_base_,
+                                    ghost_diag_base_, ghost_lower_base_,
+                                    nx_, ny_, groups_,
+                                    aWs_, aEs_, aSs_, aNs_, diags_);
 }
 
 void TimeDependentSolver2D::init_precursors(
@@ -795,12 +816,29 @@ bool TimeDependentSolver2D::solve_step(
 
     const double ex_weight = (1.0 - theta_) / theta_;
 
+    // CG path: the symmetrized diagonal with the time-absorption term, which
+    // is fixed for the step.  Everything on the right is volume-integrated.
+    std::vector<double> diag_t, rhs_g, x_g;
+    const int    max_cg = 2 * cells + 50;
+    const double cg_tol = cg_tolerance(epsilon_);
+    if (use_cg_) {
+        diag_t.resize(static_cast<std::size_t>(groups_) * cells);
+        for (int g = 0; g < groups_; ++g) {
+            const double inv_v_dt = 1.0 / (mats_.v(g) * theta_ * dt);
+            for (int ij = 0; ij < cells; ++ij)
+                diag_t[g * cells + ij] = diags_[g * cells + ij] + inv_v_dt * vol_[ij];
+        }
+        rhs_g.resize(cells);
+        x_g.resize(cells);
+    }
+
     residual = 0.0;
     bool converged = false;
     FissionAccelerator accel;
 
     for (int inner = 0; inner < max_inner_; ++inner) {
         phi_iter = phi_;
+        bool cg_ok = true;
 
         // Implicit fission source from the latest iterate.
         accumulate_fission(chi_eff_mats_, medium_map_, groups_, cells, cells,
@@ -808,6 +846,31 @@ bool TimeDependentSolver2D::solve_step(
 
         for (int g = 0; g < groups_; ++g) {
             const double inv_v_dt = 1.0 / (mats_.v(g) * theta_ * dt);
+
+            if (use_cg_) {
+                const int base = g * cells;
+                for (int ij = 0; ij < cells; ++ij) {
+                    const int mat = medium_map_[ij];
+                    double r = inv_v_dt * phi_old[base + ij] + fis[base + ij]
+                             + qd[base + ij];
+                    if (theta_ < 1.0) r += ex_weight * expl[base + ij];
+                    for (int gp = 0; gp < groups_; ++gp)
+                        if (gp != g)
+                            r += mats_.sig_s(mat, g, gp) * phi_[gp * cells + ij];
+                    rhs_g[ij] = r * vol_[ij];
+                    x_g[ij]   = phi_[base + ij];
+                }
+                bool ok = false;
+                cg_solve(cells, rhs_g, x_g, &diag_t[base], cg_tol, max_cg,
+                         [&](const std::vector<double>& v, std::vector<double>& o) {
+                             apply_symmetric_2d(nx_, ny_, base, aWs_, aEs_, aSs_,
+                                                aNs_, &diag_t[base], v, o);
+                         },
+                         ok);
+                if (!ok) cg_ok = false;
+                for (int ij = 0; ij < cells; ++ij) phi_[base + ij] = x_g[ij];
+                continue;
+            }
 
             for (int j = 0; j < ny_; ++j) {
                 for (int i = 0; i < nx_; ++i) {
@@ -854,7 +917,7 @@ bool TimeDependentSolver2D::solve_step(
 
         // Relative criterion - the physical flux magnitude can be large.
         residual = rel_l2_diff(phi_, phi_iter);
-        if (residual < epsilon_) { converged = true; break; }
+        if (residual < epsilon_) { converged = cg_ok; break; }
 
         accel.accelerate(phi_, phi_iter);
     }
@@ -957,7 +1020,8 @@ FixedSourceSolver2D::FixedSourceSolver2D(
     std::vector<BoundaryCondition> bc_y,
     double epsilon, int max_inner, bool verbose,
     std::vector<BoundaryCondition> bc_x_left,
-    std::vector<BoundaryCondition> bc_y_bottom
+    std::vector<BoundaryCondition> bc_y_bottom,
+    bool use_cg
 ):
       mats_      (std::move(mats)),
       medium_map_(std::move(medium_map)),
@@ -971,6 +1035,7 @@ FixedSourceSolver2D::FixedSourceSolver2D(
       epsilon_   (epsilon),
       max_inner_ (max_inner),
       verbose_   (verbose),
+      use_cg_    (use_cg),
       nx_        (static_cast<int>(edges_x_.size()) - 1),
       ny_        (static_cast<int>(edges_y_.size()) - 1),
       groups_    (mats_.n_groups)
@@ -993,14 +1058,18 @@ FixedSourceSolver2D::FixedSourceSolver2D(
     validate_increasing(edges_y_, "edges_y");
     validate_material_ids(medium_map_, mats_.n_mat, "medium_map");
 
-    std::vector<double> vol, sa_x, sa_y;
-    compute_geometry_2d(geom_, edges_x_, edges_y_, nx_, ny_, vol, sa_x, sa_y);
+    std::vector<double> sa_x, sa_y;
+    compute_geometry_2d(geom_, edges_x_, edges_y_, nx_, ny_, vol_, sa_x, sa_y);
     build_coefficients_2d(mats_, medium_map_, edges_x_, edges_y_,
-                          vol, sa_x, sa_y,
+                          vol_, sa_x, sa_y,
                           bc_x_, bc_y_, bc_x_left_, bc_y_bottom_,
                           nx_, ny_, groups_,
                           a_W_, a_E_, a_S_, a_N_, diag_,
                           ghost_diag_, ghost_lower_);
+    build_symmetric_coefficients_2d(vol_, a_W_, a_E_, a_S_, a_N_, diag_,
+                                    ghost_diag_, ghost_lower_,
+                                    nx_, ny_, groups_,
+                                    aWs_, aEs_, aSs_, aNs_, diags_);
 }
 
 // ============================================================================
@@ -1012,8 +1081,6 @@ FixedSourceResult FixedSourceSolver2D::solve(const std::vector<double>& source) 
     if (static_cast<int>(source.size()) != cells * groups_)
         throw std::invalid_argument("source must have nx*ny * n_groups elements");
 
-    const int N_x = nx_ + 1;  // interior cells + ghost
-
     // Convert source from [cells * groups] row-major to internal [groups * cells].
     // The structured FD equation is per unit volume (build_coefficients_2d divides
     // all coupling coefficients by V), so the volumetric source feeds directly.
@@ -1021,11 +1088,29 @@ FixedSourceResult FixedSourceSolver2D::solve(const std::vector<double>& source) 
     unpack_flux(source, cells, groups_, cells, /*weight=*/nullptr, src);
 
     std::vector<double> phi(groups_ * cells, 0.0);
+    double residual = 1.0;
+    bool   cg_ok    = true;
+    const int iter = use_cg_ ? solve_cg(src, phi, residual, cg_ok)
+                             : solve_gs(src, phi, residual);
+
+    std::vector<double> flux_out;
+    pack_flux(phi, cells, groups_, cells, flux_out);
+    const bool converged = residual < epsilon_ && cg_ok;
+    if (!converged)
+        warn_source_not_converged("FixedSourceSolver2D", max_inner_, residual);
+    return {flux_out, iter, residual, converged, groups_};
+}
+
+int FixedSourceSolver2D::solve_gs(const std::vector<double>& src,
+                                  std::vector<double>& phi,
+                                  double& residual) const {
+    const int cells = nx_ * ny_;
+    const int N_x = nx_ + 1;  // interior cells + ghost
+
     std::vector<double> lower(N_x), diag_g(N_x), upper_g(N_x), rhs(N_x), phi_x(N_x);
     std::vector<double> tw_c, tw_d, phi_prev;
 
-    double residual = 1.0;
-    int    iter     = 0;   // sweeps performed
+    int iter = 0;   // sweeps performed
 
     while (iter < max_inner_) {
         check_interrupt();
@@ -1082,11 +1167,61 @@ FixedSourceResult FixedSourceSolver2D::solve(const std::vector<double>& source) 
         if (residual < epsilon_)
             break;
     }
+    return iter;
+}
 
-    std::vector<double> flux_out;
-    pack_flux(phi, cells, groups_, cells, flux_out);
-    const bool converged = residual < epsilon_;
-    if (!converged)
-        warn_source_not_converged("FixedSourceSolver2D", max_inner_, residual);
-    return {flux_out, iter, residual, converged, groups_};
+// Block Gauss-Seidel over the groups with each within-group system solved by
+// CG, as in KEigenSolver2D::solve_A_cg.  Each group solve is converged, so the
+// sweeps only have the scatter coupling left to resolve.  With one group, or
+// downscatter alone, the first sweep is already the answer; the second one
+// finds every CG converged at its warm start, takes no steps, and reports a
+// change of exactly zero.
+int FixedSourceSolver2D::solve_cg(const std::vector<double>& src,
+                                  std::vector<double>& phi,
+                                  double& residual, bool& cg_ok) const {
+    const int cells = nx_ * ny_;
+    std::vector<double> rhs_g(cells), x_g(cells), phi_prev;
+    const int    max_cg = 2 * cells + 50;
+    const double cg_tol = cg_tolerance(epsilon_);
+    SweepFloor floor;
+
+    int iter = 0;
+    while (iter < max_inner_) {
+        check_interrupt();
+        ++iter;
+        phi_prev = phi;
+        cg_ok = true;
+
+        for (int g = 0; g < groups_; ++g) {
+            const int base = g * cells;
+            for (int ij = 0; ij < cells; ++ij) {
+                const int mat = medium_map_[ij];
+                double r = src[base + ij];
+                for (int gp = 0; gp < groups_; ++gp)
+                    if (gp != g)
+                        r += mats_.sig_s(mat, g, gp) * phi[gp * cells + ij];
+                rhs_g[ij] = r * vol_[ij];
+                x_g[ij]   = phi[base + ij];
+            }
+
+            bool ok = false;
+            cg_solve(cells, rhs_g, x_g, &diags_[base], cg_tol, max_cg,
+                     [&](const std::vector<double>& v, std::vector<double>& o) {
+                         apply_symmetric_2d(nx_, ny_, base, aWs_, aEs_, aSs_, aNs_,
+                                            &diags_[base], v, o);
+                     },
+                     ok);
+            if (!ok) cg_ok = false;
+
+            for (int ij = 0; ij < cells; ++ij) phi[base + ij] = x_g[ij];
+        }
+
+        residual = rel_l2_diff(phi, phi_prev);
+
+        if (verbose_)
+            std::printf("Sweep: %3d  residual: %.2e\n", iter, residual);
+
+        if (residual < epsilon_ || floor.reached(residual)) break;
+    }
+    return iter;
 }
