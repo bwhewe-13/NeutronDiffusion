@@ -36,13 +36,14 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install .[dev]
-      # The C5G7 quarter core takes minutes and needs gmsh and h5py.
-      - name: Run every example except C5G7
+      # The C5G7 quarter core takes minutes and needs gmsh and h5py; the
+      # 618-group sphere reads data/ libraries that are not in the repository.
+      - name: Run every example except C5G7 and the sphere spectrum
         env:
           MPLBACKEND: Agg
         run: |
           for f in examples/*.py; do
-            case "$(basename "$f")" in _*|c5g7_*) continue ;; esac
+            case "$(basename "$f")" in _*|c5g7_*|sphere_spectrum*) continue ;; esac
             echo "::group::$f"
             python "$f"
             echo "::endgroup::"
