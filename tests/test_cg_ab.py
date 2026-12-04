@@ -266,8 +266,7 @@ class TestRoundOffFloor:
 class TestSourcelessGroup:
     """A group that nothing scatters or fissions into has exactly zero flux.
     In two_group_mat the only transfer is up-scatter out of the thermal group,
-    which therefore gets no source at all; CG must return zero there, not
-    round-off of either sign."""
+    so it gets no source at all and CG must return exactly zero there."""
 
     def test_structured(self):
         s = nd.KEigenSolver2D(two_group_mat(), [0] * 100, linspace(0.0, 80.0, 11),

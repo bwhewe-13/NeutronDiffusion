@@ -21,10 +21,10 @@ itself, so it pulls ahead of a relaxation sweep as the mesh is refined.
 `use_cg=False` selects the relaxation sweeps instead: line relaxation on a
 structured mesh (a tridiagonal solve along each row in $x$, sweeping the rows)
 and point Gauss-Seidel on an unstructured one, over-relaxed by `omega` in the
-fixed-source solver. They are kept for comparison, and they are not just
-slower. A sweep stops once it changes the flux by less than `epsilon`, but on a
-fine mesh it converges so slowly that a small change says little about the
-remaining error. A two-group, 80 x 80 fixed-source problem stopped at a change
+fixed-source solver. They are kept for comparison; they are slower, and less
+accurate at the same `epsilon`. A sweep stops once it changes the flux by less
+than `epsilon`, but on a fine mesh it converges so slowly that a small change
+says little about the remaining error. A two-group, 80 x 80 fixed-source problem stopped at a change
 of $10^{-8}$ is still $1.4\times10^{-6}$ from the solution. Transients are hit
 harder: at small $\Delta t$ each step is easy and ends after a few sweeps, so on
 a 120 x 120 mesh twenty steps of $10^{-4}$ s at the default `epsilon` drift

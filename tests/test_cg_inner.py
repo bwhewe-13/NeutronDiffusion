@@ -5,9 +5,9 @@ time-dependent solvers.
 CG replaces only the spatial solve inside the same block Gauss-Seidel sweep over
 the groups, so on a converged problem it must reproduce the Gauss-Seidel / SOR
 answer. Each comparison runs the sweep solver to a tight tolerance as the
-reference. The last tests pin down the reason for CG: the sweep-to-sweep change
-that stops the point and line sweeps can be small long before the flux has
-converged, while a converged within-group CG solve leaves only the group
+reference. The last tests show why CG is the default: the sweep-to-sweep
+change that stops the point and line sweeps can be small long before the flux
+has converged, while a converged within-group CG solve leaves only the group
 coupling to resolve.
 """
 
@@ -109,8 +109,8 @@ class TestFixedSourceUnstructured:
         np.testing.assert_array_equal(a.flux, b.flux)
 
 
-def test_fixed_source_is_converged_where_the_sweep_only_looks_it():
-    """At a default epsilon the line sweep stops on a small change with the
+def test_fixed_source_sweep_stops_short():
+    """At the default epsilon the line sweep stops on a small change with the
     flux still well off; CG's answer is the converged one."""
     n = 80
     q = np.ones((n * n, 2))

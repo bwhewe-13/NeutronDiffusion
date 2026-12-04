@@ -15,7 +15,7 @@ All notable changes to ndiffusion are recorded here. The format follows
   against the current one as theta S(t + dt) + (1 - theta) S(t), so a smoothly
   varying source is second order at `theta = 0.5`. `run(dt, n_steps, source)`
   also takes a callable `source(t)`, evaluated at each step's end time. Without
-  a source every step is bit-for-bit what it was.
+  a source, results are unchanged.
 - The within-group CG inner solver (`use_cg`) of the 2-D k-eigenvalue solvers
   in `FixedSourceSolver2D`, `FixedSourceSolverUnstructured2D`,
   `TimeDependentSolver2D` and `TimeDependentSolverUnstructured2D`. Groups are
@@ -33,8 +33,8 @@ All notable changes to ndiffusion are recorded here. The format follows
   one. CG is also faster from moderate meshes up - 18x on a 200 x 200
   fixed-source problem, 3x over SOR at `omega = 1.8` on 80 x 80 triangles - and
   needs no `omega`. The exception is a transient at small `dt`, where the sweeps
-  end after a few cheap passes: there CG costs 3-5x more per step, which is
-  what converging the step costs. On the k-eigenvalue solvers
+  end after a few cheap passes: there CG costs 3-5x more per step, because it
+  converges each step. On the k-eigenvalue solvers
   `NDIFFUSION_KEIG_CG=0` selects Gauss-Seidel when `use_cg` is not given.
 
 ### Fixed
