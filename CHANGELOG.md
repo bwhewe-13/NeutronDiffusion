@@ -23,6 +23,12 @@ All notable changes to ndiffusion are recorded here. The format follows
   Jacobi-preconditioned CG instead of a line or point sweep, and `omega` is not
   used by it.
 
+### Fixed
+
+- A CG group solve with a zero right-hand side - a group that nothing scatters
+  or fissions into - returns an exactly zero flux. It used to stop at an
+  absolute residual from its warm start, leaving round-off of either sign.
+
 ## [1.1.0] - 2026-10-18
 
 ### Added

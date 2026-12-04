@@ -260,3 +260,25 @@ class TestRoundOffFloor:
             [vacuum()] * 2, epsilon=1e-16, max_outer=3, max_inner=self.MAX_INNER,
         )
         assert _inner_warnings(s) == []
+
+
+class TestSourcelessGroup:
+    """A group that nothing scatters or fissions into has exactly zero flux.
+    In two_group_mat the only transfer is up-scatter out of the thermal group,
+    which therefore gets no source at all; CG must return zero there, not
+    round-off of either sign."""
+
+    def test_structured(self):
+        s = nd.KEigenSolver2D(two_group_mat(), [0] * 100, linspace(0.0, 80.0, 11),
+                              linspace(0.0, 80.0, 11), nd.Geometry2D.XY,
+                              [vacuum()] * 2, [vacuum()] * 2, use_cg=True)
+        flux = s.solve().flux
+        assert np.all(flux[:, 1] == 0.0)
+        assert np.all(flux[:, 0] > 0.0)
+
+    def test_unstructured(self):
+        s = nd.KEigenSolverUnstructured2D(two_group_mat(), make_quad_mesh(10, 10, 80.0, 80.0),
+                                          [vacuum()] * 2, use_cg=True)
+        flux = s.solve().flux
+        assert np.all(flux[:, 1] == 0.0)
+        assert np.all(flux[:, 0] > 0.0)

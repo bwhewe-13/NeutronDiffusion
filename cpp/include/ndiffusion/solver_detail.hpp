@@ -901,13 +901,20 @@ int cg_solve(int n,
              double tol, int max_it,
              ApplyA apply_A,
              bool& converged) {
+    // A is nonsingular, so a zero right-hand side - a group nothing scatters or
+    // fissions into - has exactly x = 0.  Iterating there would stop at an
+    // absolute residual instead, leaving round-off of either sign behind.
+    const double bnorm = norm2(rhs);
+    if (bnorm == 0.0) {
+        x.assign(static_cast<std::size_t>(n), 0.0);
+        converged = true;
+        return 0;
+    }
+
     std::vector<double> r(n), z(n), p(n), Ap(n);
 
     apply_A(x, Ap);
     for (int i = 0; i < n; ++i) r[i] = rhs[i] - Ap[i];
-
-    double bnorm = norm2(rhs);
-    if (bnorm == 0.0) bnorm = 1.0;
 
     for (int i = 0; i < n; ++i) z[i] = r[i] / diag[i];
     p = z;
