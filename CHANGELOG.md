@@ -6,6 +6,8 @@ All notable changes to ndiffusion are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-04
+
 ### Added
 
 - An external source S(t) in the three time-dependent solvers, per unit volume
