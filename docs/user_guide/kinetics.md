@@ -1,11 +1,12 @@
 # Reactor kinetics
 
-The time-dependent solvers model delayed neutron precursors:
+The time-dependent solvers model delayed neutron precursors and an optional
+external source $S_g(t)$:
 
 $$
 \begin{aligned}
 \frac{1}{v_g}\frac{\partial \phi_g}{\partial t} &= -A_g\,\phi_g + \text{scatter}
-  + (1-\beta)\,\chi_{p,g}\,F + \sum_i \chi_{d,i,g}\,\lambda_i C_i, \\
+  + (1-\beta)\,\chi_{p,g}\,F + \sum_i \chi_{d,i,g}\,\lambda_i C_i + S_g(t), \\
 \frac{d C_i}{d t} &= \beta_i F - \lambda_i C_i,
 \qquad F = \sum_{g'} \nu\Sigma_{f,g'}\,\phi_{g'}.
 \end{aligned}
@@ -52,12 +53,50 @@ override. Omit `delayed` for prompt-only kinetics. `examples/kinetics.py` is a
 complete version, comparing a 50 cent insertion with and without delayed
 neutrons.
 
-`update_materials` is the only way to perturb a transient - `step` takes no
-external source. It swaps the cross sections and rebuilds the operator while
-keeping the flux and precursors; `n_mat` and `n_groups` must not change. The new
-cross sections take effect at the start of the next step, so a step insertion at
-$t_n$ holds across the whole of $[t_n, t_n + \Delta t]$. Drive a ramp by calling
-it once per step with interpolated cross sections.
+`update_materials` changes the reactivity. It swaps the cross sections and
+rebuilds the operator while keeping the flux and precursors; `n_mat` and
+`n_groups` must not change. The new cross sections take effect at the start of
+the next step, so a step insertion at $t_n$ holds across the whole of
+$[t_n, t_n + \Delta t]$. Drive a ramp by calling it once per step with
+interpolated cross sections.
+
+## External sources
+
+A transient can also be driven by an external source, per unit volume and
+shaped `(n_cells, n_groups)` like the fixed-source solvers' - a startup source,
+a pulsed source, or the approach to critical of a subcritical assembly. There
+are two ways to give it, and they differ in where the value sits in time.
+
+Setting the `source` property (or passing `source=` to the constructor) is a
+step change at the current time. The value holds across the whole of the next
+step and every step after, until it is changed:
+
+```python
+solver = nd.TimeDependentSolver(critical, mmap, edges, nd.Geometry.Sphere, bc,
+                                epsilon=1e-10, max_inner=2000,
+                                source=np.full((cells, 1), 1e3))
+solver.run(dt=1e-2, n_steps=100)     # source on from t = 0
+solver.source = None                 # and off from here
+```
+
+Passing a source to `step` gives its value at the *end* of the step, and the
+step weights it against the current one as
+$\theta S(t + \Delta t) + (1-\theta) S(t)$. `run` accepts a callable
+`source(t)`, called with each step's end time, which returns an array or `None`
+for no source:
+
+```python
+q0 = np.full((cells, 1), 1e3)
+pulse = lambda t: q0 * np.exp(-((t - 0.05) / 0.01) ** 2)
+solver.theta = 0.5
+solver.run(dt=1e-3, n_steps=200, source=pulse)
+```
+
+At `theta = 0.5` that integrates a smoothly varying source to second order, as
+the rest of the step is. A held source is the same at both ends of the step, so
+either way it is exact for a constant source. Afterwards `solver.source` is the
+last value given. The source does not touch the precursors directly - they see
+it only through the flux it drives.
 
 ## Delayed neutron data
 

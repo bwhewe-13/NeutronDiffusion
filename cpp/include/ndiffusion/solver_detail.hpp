@@ -584,6 +584,64 @@ inline void accumulate_delayed_source(const DelayedNeutronData& delayed,
     }
 }
 
+// ============================================================================
+// External source of the time-dependent solvers
+// ============================================================================
+//
+// An external source S(t) enters the theta-weighted balance the same way as the
+// rest of the right-hand side, theta S^{n+1} + (1-theta) S^n, and dividing the
+// step through by theta (as the derivation above does) leaves
+//
+//     S^{n+1} + ((1-theta)/theta) S^n,
+//
+// a known term for the whole step.  It is added to Q_d, which already is
+// exactly that: a known source in the internal layout, weighted the way each
+// solver's right-hand side is.  At theta = 1 the old value is multiplied by
+// 0.0, so backward Euler uses S^{n+1} alone.
+
+/// Throw std::invalid_argument unless `source` is a usable external source:
+/// `cells * groups` finite values, or empty (no source).  Checked up front
+/// because the flux is solver state - a NaN source would poison every later
+/// step, as a bad dt would.
+inline void validate_source(const std::vector<double>& source,
+                            int cells, int groups) {
+    if (source.empty()) return;
+    if (source.size() != static_cast<std::size_t>(cells) * groups)
+        throw std::invalid_argument(
+            "source must have n_cells * n_groups elements (got " +
+            std::to_string(source.size()) + ", expected " +
+            std::to_string(static_cast<std::size_t>(cells) * groups) + ")");
+    for (double q : source)
+        if (!std::isfinite(q))
+            throw std::invalid_argument("source must be finite");
+}
+
+/// Add the external source of one theta step to `out` (internal layout
+/// `[g*stride+c]`, already sized): `S^{n+1} + ((1-theta)/theta) S^n`, each cell
+/// scaled by `weight[c]` (cell area for the FVM solver, `nullptr` for the
+/// per-unit-volume finite-difference solvers).
+///
+/// `q_new` and `q_old` are per unit volume in the public `[c*groups+g]`
+/// layout; an empty one means zero.  `out` is untouched when both are empty,
+/// so a solver without a source does exactly the arithmetic it always did.
+inline void add_step_source(const std::vector<double>& q_new,
+                            const std::vector<double>& q_old,
+                            int groups, int cells, int stride, double theta,
+                            const std::vector<double>* weight,
+                            std::vector<double>& out) {
+    const double ratio = (1.0 - theta) / theta;
+    const bool   use_old = !q_old.empty() && ratio > 0.0;
+    if (q_new.empty() && !use_old) return;
+    for (int c = 0; c < cells; ++c) {
+        const double w = weight ? (*weight)[c] : 1.0;
+        for (int g = 0; g < groups; ++g) {
+            double q = q_new.empty() ? 0.0 : q_new[c * groups + g];
+            if (use_old) q += ratio * q_old[c * groups + g];
+            out[g * stride + c] += q * w;
+        }
+    }
+}
+
 /// Advance the precursors in place with the closed-form theta update, using the
 /// production rate of the just-computed flux (`production`, i.e. `F^{n+1}`) and,
 /// for theta < 1, that of the flux the step started from (`production_old`).

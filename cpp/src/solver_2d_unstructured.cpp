@@ -1147,7 +1147,8 @@ TimeDependentSolverUnstructured2D::TimeDependentSolverUnstructured2D(
     double epsilon, int max_inner, bool verbose,
     DelayedNeutronData             delayed,
     std::vector<double>            initial_precursors,
-    double theta
+    double theta,
+    std::vector<double>            source
 ):
       mats_      (std::move(mats)),
       mesh_      (std::move(mesh)),
@@ -1181,6 +1182,8 @@ TimeDependentSolverUnstructured2D::TimeDependentSolverUnstructured2D(
     validate_material_ids(mesh_.material_id, mats_.n_mat, "material_id");
     validate_bc_unstructured(bc_, groups_, faces_);
     validate_theta(theta_);
+    validate_source(source, n_cells_, groups_);
+    source_ = std::move(source);
     build_diagonals();
     // chi_eff at dt = 0 is the prompt spectrum (1-beta) chi_p.
     prompt_mats_ = build_chi_effective(mats_, delayed_, 0.0);
@@ -1233,6 +1236,11 @@ void TimeDependentSolverUnstructured2D::refresh_chi_effective(double dt) {
 void TimeDependentSolverUnstructured2D::set_theta(double theta) {
     validate_theta(theta);
     theta_ = theta;
+}
+
+void TimeDependentSolverUnstructured2D::set_source(std::vector<double> source) {
+    validate_source(source, n_cells_, groups_);
+    source_ = std::move(source);
 }
 
 void TimeDependentSolverUnstructured2D::update_materials(Materials mats) {
@@ -1395,6 +1403,17 @@ bool TimeDependentSolverUnstructured2D::solve_step(
 }
 
 void TimeDependentSolverUnstructured2D::step(double dt) {
+    advance(dt, nullptr);
+}
+
+void TimeDependentSolverUnstructured2D::step(double dt,
+                                             const std::vector<double>& source) {
+    validate_source(source, n_cells_, groups_);
+    advance(dt, &source);
+}
+
+void TimeDependentSolverUnstructured2D::advance(
+    double dt, const std::vector<double>* source_end) {
     validate_dt(dt);
 
     const std::vector<double> phi_old = phi_;
@@ -1410,11 +1429,14 @@ void TimeDependentSolverUnstructured2D::step(double dt) {
 
     // Delayed source from the old kinetics state.  Precursors are stored per
     // unit volume, so the cell area is applied here, where Q_d enters the
-    // volume-integrated FVM right-hand side.
+    // volume-integrated FVM right-hand side - and likewise for the external
+    // source.
     std::vector<double> qd;
     accumulate_delayed_source(delayed_, mesh_.material_id, groups_,
                               n_cells_, n_cells_, dt, theta_, &cell_area_,
                               precursors_, production_old, qd);
+    add_step_source(source_end ? *source_end : source_, source_,
+                    groups_, n_cells_, n_cells_, theta_, &cell_area_, qd);
 
     // Explicit half of the theta weighting.  Skipped entirely at theta = 1.
     std::vector<double> expl;
@@ -1433,6 +1455,7 @@ void TimeDependentSolverUnstructured2D::step(double dt) {
                           production, production_old, precursors_);
     }
 
+    if (source_end) source_ = *source_end;
     time_  += dt;
     steps_ += 1;
 

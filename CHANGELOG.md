@@ -6,6 +6,17 @@ All notable changes to ndiffusion are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An external source S(t) in the three time-dependent solvers, per unit volume
+  like the fixed-source solvers'. The `source` constructor argument and
+  settable property give a step change at the current time, held until it is
+  changed; `step(dt, source)` gives the value at the end of the step, weighted
+  against the current one as theta S(t + dt) + (1 - theta) S(t), so a smoothly
+  varying source is second order at `theta = 0.5`. `run(dt, n_steps, source)`
+  also takes a callable `source(t)`, evaluated at each step's end time. Without
+  a source every step is bit-for-bit what it was.
+
 ## [1.1.0] - 2026-10-18
 
 ### Added

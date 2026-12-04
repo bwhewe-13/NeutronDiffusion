@@ -578,7 +578,8 @@ TimeDependentSolver2D::TimeDependentSolver2D(
     std::vector<double>            initial_precursors,
     double theta,
     std::vector<BoundaryCondition> bc_x_left,
-    std::vector<BoundaryCondition> bc_y_bottom
+    std::vector<BoundaryCondition> bc_y_bottom,
+    std::vector<double>            source
 ):
       mats_      (std::move(mats)),
       medium_map_(std::move(medium_map)),
@@ -625,6 +626,8 @@ TimeDependentSolver2D::TimeDependentSolver2D(
     validate_increasing(edges_y_, "edges_y");
     validate_material_ids(medium_map_, mats_.n_mat, "medium_map");
     validate_theta(theta_);
+    validate_source(source, nx_ * ny_, groups_);
+    source_ = std::move(source);
 
     build_bands();
     // chi_eff at dt = 0 is the prompt spectrum (1-beta) chi_p.
@@ -690,6 +693,11 @@ void TimeDependentSolver2D::refresh_chi_effective(double dt) {
 void TimeDependentSolver2D::set_theta(double theta) {
     validate_theta(theta);
     theta_ = theta;
+}
+
+void TimeDependentSolver2D::set_source(std::vector<double> source) {
+    validate_source(source, nx_ * ny_, groups_);
+    source_ = std::move(source);
 }
 
 void TimeDependentSolver2D::update_materials(Materials mats) {
@@ -855,6 +863,16 @@ bool TimeDependentSolver2D::solve_step(
 }
 
 void TimeDependentSolver2D::step(double dt) {
+    advance(dt, nullptr);
+}
+
+void TimeDependentSolver2D::step(double dt, const std::vector<double>& source) {
+    validate_source(source, nx_ * ny_, groups_);
+    advance(dt, &source);
+}
+
+void TimeDependentSolver2D::advance(double dt,
+                                    const std::vector<double>* source_end) {
     validate_dt(dt);
 
     const int cells = nx_ * ny_;
@@ -874,6 +892,8 @@ void TimeDependentSolver2D::step(double dt) {
     accumulate_delayed_source(delayed_, medium_map_, groups_, cells, cells,
                               dt, theta_, /*weight=*/nullptr, precursors_,
                               production_old, qd);
+    add_step_source(source_end ? *source_end : source_, source_,
+                    groups_, cells, cells, theta_, /*weight=*/nullptr, qd);
 
     // Explicit half of the theta weighting.  Skipped entirely at theta = 1.
     std::vector<double> expl;
@@ -891,6 +911,7 @@ void TimeDependentSolver2D::step(double dt) {
                           production, production_old, precursors_);
     }
 
+    if (source_end) source_ = *source_end;
     time_  += dt;
     steps_ += 1;
 

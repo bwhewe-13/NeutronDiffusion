@@ -78,13 +78,13 @@ The time-dependent solvers advance
 
 $$
 \frac{1}{v_g}\frac{\partial \phi_g}{\partial t} = -A_g\,\phi_g + \text{scatter}
-+ \text{fission} + \text{delayed}
++ \text{fission} + \text{delayed} + S_g(t)
 $$
 
 from an initial flux, with `Materials.velocity` giving the neutron speed of each
 group. `step(dt)` advances one step, `run(dt, n_steps)` several, and `result()`
-returns the current state. Delayed neutrons, the time differencing and how to
-perturb a transient are covered in {doc}`kinetics`.
+returns the current state. Delayed neutrons, external sources, the time
+differencing and how to perturb a transient are covered in {doc}`kinetics`.
 
 ## Convergence warnings
 

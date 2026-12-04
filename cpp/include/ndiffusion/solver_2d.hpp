@@ -238,6 +238,9 @@ public:
      *        reflective.
      * @param bc_y_bottom Robin BC for the bottom y-face; empty means
      *        reflective, which it must stay in RZ when the mesh starts at r = 0.
+     * @param source External source at t = 0 per unit volume,
+     *        `[nx*ny * n_groups]` row-major, held until changed (see
+     *        `set_source`).  Empty (the default) means none.
      * @throws std::invalid_argument if `theta` is outside `[0.5, 1]`, or on any
      *         of the usual shape and validation failures.
      */
@@ -257,16 +260,32 @@ public:
         std::vector<double>            initial_precursors = {},
         double theta     = 1.0,
         std::vector<BoundaryCondition> bc_x_left   = {},
-        std::vector<BoundaryCondition> bc_y_bottom = {}
+        std::vector<BoundaryCondition> bc_y_bottom = {},
+        std::vector<double>            source      = {}
     );
 
     /**
-     * @brief Advance one theta-weighted time step.
+     * @brief Advance one theta-weighted time step, holding the external
+     *        source at its current value.
      *
      * @param dt Time step size in seconds.
      * @throws std::invalid_argument if `dt` is not positive and finite.
      */
     void step(double dt);
+
+    /**
+     * @brief Advance one step with the external source given at its *end*.
+     *
+     * `source` is S(t + dt), weighted against the current source as
+     * theta S(t + dt) + (1 - theta) S(t); afterwards it is the current source.
+     * See TimeDependentSolver::step(double, const std::vector<double>&).
+     *
+     * @param dt     Time step size in seconds.
+     * @param source S(t + dt) per unit volume, `[n_cells * n_groups]`
+     *               row-major; empty means zero.
+     * @throws std::invalid_argument if `dt` or `source` is invalid.
+     */
+    void step(double dt, const std::vector<double>& source);
 
     /**
      * @brief Advance multiple uniform theta-weighted steps.
@@ -300,6 +319,23 @@ public:
      *       included.
      */
     void update_materials(Materials mats);
+
+    /**
+     * @brief Set the external source at the current time.
+     *
+     * A step change at `t_n`, held across every later step until changed.
+     * See TimeDependentSolver::set_source.
+     *
+     * @param source Per unit volume, `[n_cells * n_groups]` row-major; empty
+     *               removes the source.
+     * @throws std::invalid_argument if `source` has the wrong size or a
+     *         non-finite value.
+     */
+    void set_source(std::vector<double> source);
+
+    /// @return The current external source per unit volume,
+    ///         `[n_cells * n_groups]` row-major; empty when there is none.
+    const std::vector<double>& source() const { return source_; }
 
     /// @return Total elapsed simulated time in seconds.
     double time()  const { return time_; }
@@ -355,6 +391,10 @@ private:
     /// Precursor concentrations per unit volume [nx_*ny_ * n_precursor].
     std::vector<double> precursors_;
 
+    /// External source at the current time, per unit volume, public layout
+    /// [nx_*ny_ * groups_]; empty when there is none.
+    std::vector<double> source_;
+
     /// Cached effective-fission-spectrum materials and the (dt, theta) they were
     /// built for; rebuilt only when those or the cross sections change.
     Materials chi_eff_mats_;
@@ -384,6 +424,8 @@ private:
                     double dt, double& residual);
 
     void build_bands();
+    /// One step; `source_end` is S(t + dt), or null to hold the current source.
+    void advance(double dt, const std::vector<double>* source_end);
     void refresh_chi_effective(double dt);
     void init_precursors(const std::vector<double>& initial_precursors);
     /// Explicit residual `E = -A phi_old + scatter + prompt fission`, in the
@@ -621,6 +663,9 @@ public:
      * @param theta Time-differencing weight in `[0.5, 1]`.  1 (the default) is
      *        backward Euler, first order; 0.5 is Crank-Nicolson, second order.
      *        See `set_theta`.
+     * @param source External source at t = 0 per unit volume,
+     *        `[n_cells * n_groups]` row-major, held until changed (see
+     *        `set_source`).  Empty (the default) means none.
      * @throws std::invalid_argument if `theta` is outside `[0.5, 1]`, or on any
      *         of the usual shape and validation failures.
      */
@@ -634,16 +679,32 @@ public:
         bool   verbose   = false,
         DelayedNeutronData             delayed = {},
         std::vector<double>            initial_precursors = {},
-        double theta     = 1.0
+        double theta     = 1.0,
+        std::vector<double>            source = {}
     );
 
     /**
-     * @brief Advance one theta-weighted time step.
+     * @brief Advance one theta-weighted time step, holding the external
+     *        source at its current value.
      *
      * @param dt Time step size in seconds.
      * @throws std::invalid_argument if `dt` is not positive and finite.
      */
     void step(double dt);
+
+    /**
+     * @brief Advance one step with the external source given at its *end*.
+     *
+     * `source` is S(t + dt), weighted against the current source as
+     * theta S(t + dt) + (1 - theta) S(t); afterwards it is the current source.
+     * See TimeDependentSolver::step(double, const std::vector<double>&).
+     *
+     * @param dt     Time step size in seconds.
+     * @param source S(t + dt) per unit volume, `[n_cells * n_groups]`
+     *               row-major; empty means zero.
+     * @throws std::invalid_argument if `dt` or `source` is invalid.
+     */
+    void step(double dt, const std::vector<double>& source);
 
     /**
      * @brief Advance multiple uniform theta-weighted steps.
@@ -677,6 +738,23 @@ public:
      *       included.
      */
     void update_materials(Materials mats);
+
+    /**
+     * @brief Set the external source at the current time.
+     *
+     * A step change at `t_n`, held across every later step until changed.
+     * See TimeDependentSolver::set_source.
+     *
+     * @param source Per unit volume, `[n_cells * n_groups]` row-major; empty
+     *               removes the source.
+     * @throws std::invalid_argument if `source` has the wrong size or a
+     *         non-finite value.
+     */
+    void set_source(std::vector<double> source);
+
+    /// @return The current external source per unit volume,
+    ///         `[n_cells * n_groups]` row-major; empty when there is none.
+    const std::vector<double>& source() const { return source_; }
 
     /// @return Total elapsed simulated time in seconds.
     double time()  const { return time_; }
@@ -729,6 +807,10 @@ private:
     /// Precursor concentrations per unit volume [n_cells_ * n_precursor].
     std::vector<double> precursors_;
 
+    /// External source at the current time, per unit volume, public layout
+    /// [n_cells_ * groups_]; empty when there is none.
+    std::vector<double> source_;
+
     /// Cached effective-fission-spectrum materials and the (dt, theta) they were
     /// built for; rebuilt only when those or the cross sections change.
     Materials chi_eff_mats_;
@@ -761,6 +843,8 @@ private:
                     const std::vector<double>& qd,
                     const std::vector<double>& expl,
                     double dt, double& residual);
+    /// One step; `source_end` is S(t + dt), or null to hold the current source.
+    void advance(double dt, const std::vector<double>* source_end);
     void refresh_chi_effective(double dt);
     void init_precursors(const std::vector<double>& initial_precursors);
     /// Explicit residual `E = -A phi_old + scatter + prompt fission`, in the
