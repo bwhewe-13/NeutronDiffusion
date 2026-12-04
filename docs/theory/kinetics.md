@@ -8,7 +8,7 @@ equations are {cite:p}`duderstadt1976,keepin1965`
 $$
 \begin{aligned}
 \frac{1}{v_g}\frac{\partial \phi_g}{\partial t} &= -(A\phi)_g
-  + (1-\beta)\,\chi_{p,g}\,F + \sum_i \chi_{d,i,g}\,\lambda_i C_i, \\
+  + (1-\beta)\,\chi_{p,g}\,F + \sum_i \chi_{d,i,g}\,\lambda_i C_i + S_g(t), \\
 \frac{d C_i}{d t} &= \beta_i F - \lambda_i C_i,
 \qquad F = \sum_{g'} \nu\Sigma_{f,g'}\,\phi_{g'} ,
 \end{aligned}
@@ -16,8 +16,8 @@ $$
 
 where $A$ is the leakage, removal and transfer operator, $\beta = \sum_i \beta_i$
 the total delayed fraction, $\chi_p$ and $\chi_{d,i}$ the prompt and delayed
-spectra, and $\lambda_i$ the decay constants. Precursor concentrations are per
-unit volume.
+spectra, $\lambda_i$ the decay constants, and $S_g$ an optional external source.
+Precursor concentrations and the source are per unit volume.
 
 ## Prompt spectrum
 
@@ -74,6 +74,11 @@ $$
 At $\theta = 1$ these reduce to the backward-Euler forms
 $\chi_{\text{eff},g} = (1-\beta)\chi_{p,g} + \sum_i \chi_{d,i,g}\,\beta_i\lambda_i\Delta t/(1 + \lambda_i\Delta t)$
 and $Q_{d,g} = \sum_i \chi_{d,i,g}\,\lambda_i C_i^n/(1 + \lambda_i\Delta t)$.
+
+An external source is part of $R$ and is known at both ends of the step, so
+after dividing through by $\theta$ it adds
+$S^{n+1} + \frac{1-\theta}{\theta} S^n$ to $Q_d$; at $\theta = 1$ that is
+$S^{n+1}$ alone.
 
 The limits are what make the scheme behave. As $\theta\Delta t \to 0$ the
 effective spectrum tends to $(1-\beta)\chi_p$, prompt neutrons only; as

@@ -25,9 +25,10 @@ problem types:
 | 2-D structured XY, RZ | `KEigenSolver2D` | `FixedSourceSolver2D` | `TimeDependentSolver2D` |
 | 2-D unstructured polygons | `KEigenSolverUnstructured2D` | `FixedSourceSolverUnstructured2D` | `TimeDependentSolverUnstructured2D` |
 
-No system matrix is ever assembled. The structured solvers use tridiagonal
-(Thomas) solves inside a Gauss-Seidel sweep over groups, and the unstructured
-solver is a cell-centered finite volume scheme with a deferred non-orthogonal
+No system matrix is ever assembled. Every solver sweeps the energy groups by
+Gauss-Seidel, with tridiagonal (Thomas) solves within a group in 1-D and
+matrix-free conjugate gradients in 2-D, and the unstructured solver is a
+cell-centered finite volume scheme with a deferred non-orthogonal
 correction, so triangles and skewed cells stay second order.
 
 ```{toctree}

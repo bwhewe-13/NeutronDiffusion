@@ -36,10 +36,6 @@ API changes go in before 1.0 so they don't need a 2.0 later.
 - Depletion coupling - Bateman equations for nuclide inventory evolution
 
 **Solvers and performance**
-- Flip the default inner solver for the 2-D k-eigenvalue solvers to the
-  within-group CG (now a `use_cg` constructor option; default remains
-  Gauss-Seidel, overridable via `NDIFFUSION_KEIG_CG=1`); extend CG to the
-  fixed-source and time-dependent solvers, replacing hand-tuned SOR
 - Power-iteration acceleration (Wielandt shift or Chebyshev extrapolation);
   CMFD (Coarse Mesh Finite Difference) for unstructured k-eigenvalue convergence.
   The transient inner iteration already uses Aitken extrapolation

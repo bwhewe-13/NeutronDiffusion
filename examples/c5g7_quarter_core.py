@@ -34,12 +34,21 @@ Run after installing the package (needs the optional mesh + h5py deps)::
     python examples/c5g7_quarter_core.py --mesh my.msh       # reuse a mesh
     python examples/c5g7_quarter_core.py --lc 0.5            # finer, slower
     python examples/c5g7_quarter_core.py --plot flux.png     # save the figure below
+    python examples/c5g7_quarter_core.py --plot-groups g.png # all seven groups
 
 This example is not run when the documentation is built - it takes minutes and
-needs gmsh and h5py - so the figure is pre-rendered with ``--plot``:
+needs gmsh and h5py - so the figures are pre-rendered with ``--plot``:
 
 .. image:: /_static/gallery/c5g7_flux.png
    :alt: Fast and thermal flux in the C5G7 quarter core
+
+and ``--plot-groups``, which shows every group next to the material layout.
+The fast groups follow the overall shape of the core; from group 5 down, the
+MOX assemblies (strong thermal absorbers) depress the flux, and the thermal
+flux rises again in the water just outside the fuel:
+
+.. image:: /_static/gallery/c5g7_groups.png
+   :alt: The seven group fluxes of the C5G7 quarter core and its material map
 """
 
 import argparse
@@ -180,6 +189,8 @@ def main():
     p.add_argument("--verbose", action="store_true", help="Print solver convergence")
     p.add_argument("--output", default=None, help="Flux output .npy (default: alongside mesh)")
     p.add_argument("--plot", default=None, help="Save a fast/thermal flux figure to this path")
+    p.add_argument("--plot-groups", default=None,
+                   help="Save a figure of all seven group fluxes to this path")
     args = p.parse_args()
 
     # -- Cross sections -------------------------------------------------------
@@ -211,7 +222,7 @@ def main():
     solver = nd.KEigenSolverUnstructured2D(
         mats=mats, mesh=mesh, bc=bc,
         epsilon=args.epsilon, max_outer=args.max_outer, max_inner=200,
-        use_cg=True, verbose=args.verbose,
+        verbose=args.verbose,
     )
     res = solver.solve()
 
@@ -235,6 +246,60 @@ def main():
     if args.plot:
         plot_flux(mesh, flux, args.plot)
         print(f"Figure saved to {args.plot}")
+    if args.plot_groups:
+        plot_groups(mesh, flux, args.plot_groups)
+        print(f"Figure saved to {args.plot_groups}")
+
+
+def plot_groups(mesh, flux, path):
+    """Every group flux, each normalized to its own peak, plus the materials."""
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import ListedColormap
+    from matplotlib.patches import Rectangle
+
+    sys.path.insert(0, HERE)
+    from _plotting import AXIS, FLUX, NEUTRAL, SERIES, plot_cells, use_style
+
+    use_style()
+
+    def bare(ax, title):
+        ax.set_xticks([])
+        ax.set_yticks([])
+        ax.set_xlabel("")
+        ax.set_ylabel("")
+        ax.axis("off")
+        ax.set_title(title)
+
+    names = {0: "fast", 3: "epithermal", G - 1: "thermal"}
+    fig, axes = plt.subplots(2, 4, figsize=(12, 6.6), layout="constrained")
+    for g, ax in enumerate(axes.flat[:G]):
+        cells = plot_cells(ax, mesh, flux[:, g] / flux[:, g].max(), cmap=FLUX, linewidth=0.15)
+        cells.set_clim(0, 1)
+        bare(ax, f"group {g + 1}" + (f"  ({names[g]})" if g in names else ""))
+
+    # UO2 blue and MOX an orange ramp by enrichment, so the map never reads as
+    # a flux level.  Order follows MATERIAL_ORDER.
+    labels = ["UO2", "guide tube", "fission chamber", "MOX 4.3%", "MOX 7.0%",
+              "MOX 8.7%", "moderator"]
+    shades = [SERIES[0], "#ffffff", SERIES[2], "#fbc8a8", "#f6955e", "#d4581c", NEUTRAL]
+    ax = axes.flat[G]
+    cells = plot_cells(ax, mesh, np.asarray(mesh.material_id), cmap=ListedColormap(shades),
+                       linewidth=0.15)
+    cells.set_clim(-0.5, len(shades) - 0.5)
+    bare(ax, "materials")
+    handles = [Rectangle((0, 0), 1, 1, fc=c, ec=AXIS, lw=0.5) for c in shades]
+    ax.legend(handles, labels, loc="lower center", ncol=2, fontsize=7, handlelength=1.0,
+              columnspacing=0.8, borderaxespad=0.2, frameon=True, facecolor="white",
+              edgecolor=AXIS, framealpha=1.0)
+
+    cb = fig.colorbar(axes.flat[0].collections[0], ax=axes[1, :3].tolist(),
+                      location="bottom", shrink=0.6, aspect=40, pad=0.02)
+    cb.outline.set_visible(False)
+    cb.ax.tick_params(length=0)
+    cb.set_label("flux, each group normalized to its own peak")
+    fig.suptitle("C5G7 quarter core: seven-group diffusion flux", x=0.01, ha="left",
+                 fontweight="bold", fontsize=12)
+    fig.savefig(path, dpi=140, facecolor="white")
 
 
 def plot_flux(mesh, flux, path):

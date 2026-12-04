@@ -122,6 +122,82 @@ const char* const THETA_DOC =
     "conditionally stable, and the condition is hopeless here (the fast spatial\n"
     "modes decay at ~v * Sigma_r, of order 1e4 per second).";
 
+const char* const STEP_DOC =
+    "Advance one theta-weighted time step of size dt (seconds).\n\n"
+    "source, if given, is the external source at the end of the step, t + dt,\n"
+    "per unit volume - flat or shaped (n_cells, n_groups).  The step weights\n"
+    "it against the current source as theta*S(t + dt) + (1 - theta)*S(t), and\n"
+    "afterwards it is the current source.  None (the default) holds the\n"
+    "current source.";
+
+const char* const RUN_DOC =
+    "Advance n_steps uniform steps and return a TimeDependentResult.\n\n"
+    "source is the external source at the end of each step, as for step():\n"
+    "None (the default) holds the current source, an array is used for every\n"
+    "step, and a callable source(t) is called with each step's end time and\n"
+    "returns an array, or None for no source.";
+
+const char* const SOURCE_DOC =
+    "External source per unit volume at the current time, shape\n"
+    "(n_cells, n_groups), or None when there is none.\n\n"
+    "Setting it is a step change at the current time: the new value holds\n"
+    "across the whole of the next step, at both ends of the theta weighting,\n"
+    "and every step after until it is changed.  For a source that varies\n"
+    "smoothly in time, give each step's end value to step() or a callable to\n"
+    "run() instead; at theta = 0.5 that integrates it to second order.";
+
+// step / run / source, shared by the three time-dependent solvers.  A callable
+// source has to run with the GIL held, so a run() given one steps from here
+// rather than inside the core's run(); the GIL is released for each step.
+template <class Solver>
+void def_transient_stepping(py::class_<Solver>& cls) {
+    cls.def("step", [](Solver& s, double dt, py::handle source) {
+                if (source.is_none()) {
+                    py::gil_scoped_release release;
+                    s.step(dt);
+                    return;
+                }
+                auto q = per_cell(source, s.n_cells(), s.n_groups(), "source");
+                py::gil_scoped_release release;
+                s.step(dt, q);
+            },
+            py::arg("dt"), py::arg("source") = py::none(), STEP_DOC)
+       .def("run", [](Solver& s, double dt, int n_steps, py::object source) {
+                if (source.is_none()) {
+                    py::gil_scoped_release release;
+                    return s.run(dt, n_steps);
+                }
+                const bool callable = PyCallable_Check(source.ptr()) != 0;
+                std::vector<double> fixed;
+                if (!callable)
+                    fixed = per_cell(source, s.n_cells(), s.n_groups(), "source");
+                for (int n = 0; n < n_steps; ++n) {
+                    if (PyErr_CheckSignals() != 0) throw py::error_already_set();
+                    if (callable) {
+                        auto q = per_cell(source(s.time() + dt), s.n_cells(),
+                                          s.n_groups(), "source");
+                        py::gil_scoped_release release;
+                        s.step(dt, q);
+                    } else {
+                        py::gil_scoped_release release;
+                        s.step(dt, fixed);
+                    }
+                }
+                return s.result();
+            },
+            py::arg("dt"), py::arg("n_steps"), py::arg("source") = py::none(),
+            RUN_DOC)
+       .def_property("source",
+            [](const Solver& s) -> py::object {
+                if (s.source().empty()) return py::none();
+                return as_table(s.source(), s.n_groups());
+            },
+            [](Solver& s, py::handle source) {
+                s.set_source(per_cell(source, s.n_cells(), s.n_groups(), "source"));
+            },
+            SOURCE_DOC);
+}
+
 // Installed as the core library's interrupt hook.  The solves below release the
 // GIL (py::call_guard<py::gil_scoped_release>), so this reacquires it, runs
 // Python's pending signal handlers, and propagates whatever they raised -
@@ -382,7 +458,7 @@ PYBIND11_MODULE(_core, m) {
     // ------------------------------------------------------------------
     // TimeDependentSolver
     // ------------------------------------------------------------------
-    py::class_<TimeDependentSolver>(m, "TimeDependentSolver",
+    auto td_1d = py::class_<TimeDependentSolver>(m, "TimeDependentSolver",
         "1-D multigroup time-dependent neutron diffusion solver.\n\n"
         "Advances  (1/v_g) d phi_g/dt = -A_g phi_g + fission + scatter + delayed\n"
         "using theta-weighted time differencing.\n\n"
@@ -393,21 +469,27 @@ PYBIND11_MODULE(_core, m) {
         "1/(theta * v_g * dt) is added to the spatial diagonal each step.\n\n"
         "Pass `delayed` to enable delayed neutron precursors; with the default\n"
         "empty data the solver reduces to prompt-only kinetics.  bc and bc_left\n"
-        "are the right and left Robin BCs, as for KEigenSolver.")
+        "are the right and left Robin BCs, as for KEigenSolver.\n\n"
+        "An external source S(t) per unit volume can be given at construction\n"
+        "(`source`), changed through the `source` property, or supplied at the\n"
+        "end of each step to step() or run().")
         .def(py::init([](Materials mats, std::vector<int> medium_map,
                          std::vector<double> edges_x, Geometry geom,
                          std::vector<BoundaryCondition> bc, py::handle initial_flux,
                          double epsilon, int max_inner, bool verbose,
                          DelayedNeutronData delayed, py::handle initial_precursors,
-                         double theta, std::vector<BoundaryCondition> bc_left) {
+                         double theta, std::vector<BoundaryCondition> bc_left,
+                         py::handle source) {
                  const int cells = static_cast<int>(medium_map.size());
                  auto phi0 = per_cell(initial_flux, cells, mats.n_groups, "initial_flux");
                  auto c0 = per_cell(initial_precursors, cells, delayed.n_precursor,
                                     "initial_precursors");
+                 auto q0 = per_cell(source, cells, mats.n_groups, "source");
                  return std::make_unique<TimeDependentSolver>(
                      std::move(mats), std::move(medium_map), std::move(edges_x), geom,
                      std::move(bc), std::move(phi0), epsilon, max_inner, verbose,
-                     std::move(delayed), std::move(c0), theta, std::move(bc_left));
+                     std::move(delayed), std::move(c0), theta, std::move(bc_left),
+                     std::move(q0));
              }),
              py::arg("mats"),
              py::arg("medium_map"),
@@ -421,15 +503,8 @@ PYBIND11_MODULE(_core, m) {
              py::arg("delayed")      = DelayedNeutronData{},
              py::arg("initial_precursors") = py::none(),
              py::arg("theta")        = 1.0,
-             py::arg("bc_left")      = std::vector<BoundaryCondition>{})
-        .def("step",   &TimeDependentSolver::step,
-             py::arg("dt"),
-             "Advance one theta-weighted time step of size dt (seconds).",
-             py::call_guard<py::gil_scoped_release>())
-        .def("run",    &TimeDependentSolver::run,
-             py::arg("dt"), py::arg("n_steps"),
-             "Advance n_steps uniform steps and return a TimeDependentResult.",
-             py::call_guard<py::gil_scoped_release>())
+             py::arg("bc_left")      = std::vector<BoundaryCondition>{},
+             py::arg("source")       = py::none())
         .def("result", &TimeDependentSolver::result,
              "Return the current state as a TimeDependentResult.")
         .def("update_materials", &TimeDependentSolver::update_materials,
@@ -456,6 +531,7 @@ PYBIND11_MODULE(_core, m) {
         .def_property("theta", &TimeDependentSolver::theta,
                                &TimeDependentSolver::set_theta,
              THETA_DOC);
+    def_transient_stepping(td_1d);
 
     // ------------------------------------------------------------------
     // Geometry2D enum
@@ -568,22 +644,28 @@ PYBIND11_MODULE(_core, m) {
         .def_property_readonly("n_cells",  &KEigenSolver2D::n_cells)
         .def_property_readonly("n_groups", &KEigenSolver2D::n_groups)
         .def("set_use_cg", &KEigenSolver2D::set_use_cg, py::arg("use_cg"),
-             "Select the within-group inner solver: False = line-TDMA\n"
-             "Gauss-Seidel; True = matrix-free Jacobi-preconditioned CG.\n"
-             "Also a constructor argument; the NDIFFUSION_KEIG_CG env var\n"
-             "sets the default when neither is given.");
+             "Select the within-group inner solver: True (the default) =\n"
+             "matrix-free Jacobi-preconditioned CG; False = line-TDMA\n"
+             "Gauss-Seidel.  Also a constructor argument; when neither is\n"
+             "given, NDIFFUSION_KEIG_CG=0 in the environment selects\n"
+             "Gauss-Seidel.");
 
     // ------------------------------------------------------------------
     // TimeDependentSolver2D
     // ------------------------------------------------------------------
-    py::class_<TimeDependentSolver2D>(m, "TimeDependentSolver2D",
+    auto td_2d = py::class_<TimeDependentSolver2D>(m, "TimeDependentSolver2D",
         "2-D multigroup time-dependent neutron diffusion solver\n"
         "on a structured Cartesian or RZ mesh.\n\n"
         "Uses theta-weighted time differencing with an implicit fission source\n"
         "and delayed neutron precursors integrated in closed form.\n"
-        "Materials.velocity must be set (neutron speed per group, cm/s).\n\n"
+        "Materials.velocity must be set (neutron speed per group, cm/s).\n"
+        "Each group's spatial solve is Jacobi-preconditioned CG, or line-TDMA\n"
+        "Gauss-Seidel with use_cg=False.\n\n"
         "Pass `delayed` to enable delayed neutron precursors; with the default\n"
-        "empty data the solver reduces to prompt-only kinetics.")
+        "empty data the solver reduces to prompt-only kinetics.\n\n"
+        "An external source S(t) per unit volume can be given at construction\n"
+        "(`source`), changed through the `source` property, or supplied at the\n"
+        "end of each step to step() or run().")
         .def(py::init([](Materials mats, std::vector<int> medium_map,
                          std::vector<double> edges_x, std::vector<double> edges_y,
                          Geometry2D geom, std::vector<BoundaryCondition> bc_x,
@@ -591,17 +673,19 @@ PYBIND11_MODULE(_core, m) {
                          double epsilon, int max_inner, bool verbose,
                          DelayedNeutronData delayed, py::handle initial_precursors,
                          double theta, std::vector<BoundaryCondition> bc_x_left,
-                         std::vector<BoundaryCondition> bc_y_bottom) {
+                         std::vector<BoundaryCondition> bc_y_bottom,
+                         py::handle source, bool use_cg) {
                  const int cells = static_cast<int>(medium_map.size());
                  auto phi0 = per_cell(initial_flux, cells, mats.n_groups, "initial_flux");
                  auto c0 = per_cell(initial_precursors, cells, delayed.n_precursor,
                                     "initial_precursors");
+                 auto q0 = per_cell(source, cells, mats.n_groups, "source");
                  return std::make_unique<TimeDependentSolver2D>(
                      std::move(mats), std::move(medium_map), std::move(edges_x),
                      std::move(edges_y), geom, std::move(bc_x), std::move(bc_y),
                      std::move(phi0), epsilon, max_inner, verbose, std::move(delayed),
                      std::move(c0), theta, std::move(bc_x_left),
-                     std::move(bc_y_bottom));
+                     std::move(bc_y_bottom), std::move(q0), use_cg);
              }),
              py::arg("mats"),
              py::arg("medium_map"),
@@ -618,14 +702,9 @@ PYBIND11_MODULE(_core, m) {
              py::arg("initial_precursors") = py::none(),
              py::arg("theta")        = 1.0,
              py::arg("bc_x_left")    = std::vector<BoundaryCondition>{},
-             py::arg("bc_y_bottom")  = std::vector<BoundaryCondition>{})
-        .def("step",   &TimeDependentSolver2D::step,   py::arg("dt"),
-             "Advance one theta-weighted step of size dt (seconds).",
-             py::call_guard<py::gil_scoped_release>())
-        .def("run",    &TimeDependentSolver2D::run,
-             py::arg("dt"), py::arg("n_steps"),
-             "Advance n_steps uniform steps and return a TimeDependentResult.",
-             py::call_guard<py::gil_scoped_release>())
+             py::arg("bc_y_bottom")  = std::vector<BoundaryCondition>{},
+             py::arg("source")       = py::none(),
+             py::arg("use_cg")       = true)
         .def("result", &TimeDependentSolver2D::result,
              "Return the current state as a TimeDependentResult.")
         .def("update_materials", &TimeDependentSolver2D::update_materials,
@@ -652,6 +731,7 @@ PYBIND11_MODULE(_core, m) {
         .def_property("theta", &TimeDependentSolver2D::theta,
                                &TimeDependentSolver2D::set_theta,
              THETA_DOC);
+    def_transient_stepping(td_2d);
 
     // ------------------------------------------------------------------
     // FixedSourceSolver2D
@@ -660,7 +740,9 @@ PYBIND11_MODULE(_core, m) {
         "Matrix-free 2-D multigroup neutron diffusion fixed-source solver\n"
         "on a structured Cartesian or RZ mesh.\n\n"
         "Solves  A phi = q  where q is a user-supplied volumetric source.\n"
-        "No fission or power iteration is performed.\n\n"
+        "No fission or power iteration is performed.  Each group's spatial\n"
+        "solve is Jacobi-preconditioned CG, or line-TDMA Gauss-Seidel with\n"
+        "use_cg=False.\n\n"
         "source: (nx*ny, n_groups), or flat in the same row-major order.\n"
         "Robin BCs, one per group: bc_x on the right (x=nx) edge, bc_y on the\n"
         "top (y=ny), bc_x_left on the left (x=0) and bc_y_bottom on the bottom\n"
@@ -675,7 +757,7 @@ PYBIND11_MODULE(_core, m) {
                       std::vector<BoundaryCondition>,
                       double, int, bool,
                       std::vector<BoundaryCondition>,
-                      std::vector<BoundaryCondition>>(),
+                      std::vector<BoundaryCondition>, bool>(),
              py::arg("mats"),
              py::arg("medium_map"),
              py::arg("edges_x"),
@@ -687,7 +769,8 @@ PYBIND11_MODULE(_core, m) {
              py::arg("max_inner") = 200,
              py::arg("verbose")   = false,
              py::arg("bc_x_left")   = std::vector<BoundaryCondition>{},
-             py::arg("bc_y_bottom") = std::vector<BoundaryCondition>{})
+             py::arg("bc_y_bottom") = std::vector<BoundaryCondition>{},
+             py::arg("use_cg")      = true)
         .def("solve", [](const FixedSourceSolver2D& s, py::handle source) {
                  auto q = per_cell(source, s.n_cells(), s.n_groups(), "source");
                  py::gil_scoped_release release;
@@ -705,7 +788,8 @@ PYBIND11_MODULE(_core, m) {
     py::class_<KEigenSolverUnstructured2D>(m, "KEigenSolverUnstructured2D",
         "Matrix-free 2-D multigroup neutron diffusion k-eigenvalue solver\n"
         "on an unstructured polygonal mesh.\n\n"
-        "Uses cell-centered finite-volume method with point Gauss-Seidel.\n\n"
+        "Uses a cell-centered finite-volume method.  Each group's spatial solve\n"
+        "is Jacobi-preconditioned CG, or point Gauss-Seidel with use_cg=False.\n\n"
         "result.flux has shape (n_cells, n_groups).\n\n"
         "bc has size n_bc_types * n_groups; bc[tag*G+g] is the BC for\n"
         "tag 'tag', group g.  Boundary faces with no matching bc_tag use tag 0.\n\n"
@@ -732,36 +816,43 @@ PYBIND11_MODULE(_core, m) {
         .def_property_readonly("n_groups", &KEigenSolverUnstructured2D::n_groups)
         .def("set_use_cg", &KEigenSolverUnstructured2D::set_use_cg,
              py::arg("use_cg"),
-             "Select the within-group inner solver: False = point\n"
-             "Gauss-Seidel; True = matrix-free Jacobi-preconditioned CG.\n"
-             "Also a constructor argument; the NDIFFUSION_KEIG_CG env var\n"
-             "sets the default when neither is given.");
+             "Select the within-group inner solver: True (the default) =\n"
+             "matrix-free Jacobi-preconditioned CG; False = point\n"
+             "Gauss-Seidel.  Also a constructor argument; when neither is\n"
+             "given, NDIFFUSION_KEIG_CG=0 in the environment selects\n"
+             "Gauss-Seidel.");
 
     // ------------------------------------------------------------------
     // TimeDependentSolverUnstructured2D
     // ------------------------------------------------------------------
-    py::class_<TimeDependentSolverUnstructured2D>(m,
+    auto td_un = py::class_<TimeDependentSolverUnstructured2D>(m,
         "TimeDependentSolverUnstructured2D",
         "2-D multigroup time-dependent neutron diffusion solver\n"
         "on an unstructured polygonal mesh.\n\n"
         "Uses theta-weighted time differencing with an implicit fission source\n"
         "and delayed neutron precursors integrated in closed form.\n"
-        "Materials.velocity must be set (neutron speed per group, cm/s).\n\n"
+        "Materials.velocity must be set (neutron speed per group, cm/s).\n"
+        "Each group's spatial solve is Jacobi-preconditioned CG, or point\n"
+        "Gauss-Seidel with use_cg=False.\n\n"
         "Precursor concentrations are stored per unit volume, matching the\n"
-        "volumetric source convention of the fixed-source solver.")
+        "volumetric source convention of the fixed-source solver.  So is the\n"
+        "external source S(t), which can be given at construction (`source`),\n"
+        "changed through the `source` property, or supplied at the end of each\n"
+        "step to step() or run().")
         .def(py::init([](Materials mats, UnstructuredMesh2D mesh,
                          std::vector<BoundaryCondition> bc, py::handle initial_flux,
                          double epsilon, int max_inner, bool verbose,
                          DelayedNeutronData delayed, py::handle initial_precursors,
-                         double theta) {
+                         double theta, py::handle source, bool use_cg) {
                  const int cells = cells_of(mesh);
                  auto phi0 = per_cell(initial_flux, cells, mats.n_groups, "initial_flux");
                  auto c0 = per_cell(initial_precursors, cells, delayed.n_precursor,
                                     "initial_precursors");
+                 auto q0 = per_cell(source, cells, mats.n_groups, "source");
                  return std::make_unique<TimeDependentSolverUnstructured2D>(
                      std::move(mats), std::move(mesh), std::move(bc), std::move(phi0),
                      epsilon, max_inner, verbose, std::move(delayed), std::move(c0),
-                     theta);
+                     theta, std::move(q0), use_cg);
              }),
              py::arg("mats"),
              py::arg("mesh"),
@@ -772,14 +863,9 @@ PYBIND11_MODULE(_core, m) {
              py::arg("verbose")      = false,
              py::arg("delayed")      = DelayedNeutronData{},
              py::arg("initial_precursors") = py::none(),
-             py::arg("theta")        = 1.0)
-        .def("step",   &TimeDependentSolverUnstructured2D::step,  py::arg("dt"),
-             "Advance one theta-weighted step of size dt (seconds).",
-             py::call_guard<py::gil_scoped_release>())
-        .def("run",    &TimeDependentSolverUnstructured2D::run,
-             py::arg("dt"), py::arg("n_steps"),
-             "Advance n_steps uniform steps and return a TimeDependentResult.",
-             py::call_guard<py::gil_scoped_release>())
+             py::arg("theta")        = 1.0,
+             py::arg("source")       = py::none(),
+             py::arg("use_cg")       = true)
         .def("result", &TimeDependentSolverUnstructured2D::result,
              "Return the current state as a TimeDependentResult.")
         .def("update_materials",
@@ -807,6 +893,7 @@ PYBIND11_MODULE(_core, m) {
         .def_property("theta", &TimeDependentSolverUnstructured2D::theta,
                                &TimeDependentSolverUnstructured2D::set_theta,
              THETA_DOC);
+    def_transient_stepping(td_un);
 
     // ------------------------------------------------------------------
     // FixedSourceSolverUnstructured2D
@@ -815,8 +902,10 @@ PYBIND11_MODULE(_core, m) {
         "FixedSourceSolverUnstructured2D",
         "Matrix-free 2-D multigroup neutron diffusion fixed-source solver\n"
         "on an unstructured polygonal mesh.\n\n"
-        "Solves  A phi = q  using point SOR with relaxation factor omega\n"
-        "(omega = 1 is plain Gauss-Seidel).\n\n"
+        "Solves  A phi = q  with a block Gauss-Seidel sweep over the groups and\n"
+        "Jacobi-preconditioned CG for each group's spatial solve.  With\n"
+        "use_cg=False the spatial solve is point SOR with relaxation factor\n"
+        "omega (omega = 1 is plain Gauss-Seidel); CG does not use omega.\n\n"
         "source: (n_cells, n_groups), or flat in the same row-major order.\n"
         "Source values are volumetric; the solver multiplies by cell_area\n"
         "internally to form the volume-integrated RHS.\n\n"
@@ -825,14 +914,15 @@ PYBIND11_MODULE(_core, m) {
         .def(py::init<Materials,
                       UnstructuredMesh2D,
                       std::vector<BoundaryCondition>,
-                      double, int, double, bool>(),
+                      double, int, double, bool, bool>(),
              py::arg("mats"),
              py::arg("mesh"),
              py::arg("bc"),
              py::arg("epsilon")   = 1e-8,
              py::arg("max_inner") = 200,
              py::arg("omega")     = 1.0,
-             py::arg("verbose")   = false)
+             py::arg("verbose")   = false,
+             py::arg("use_cg")    = true)
         .def("solve", [](const FixedSourceSolverUnstructured2D& s, py::handle source) {
                  auto q = per_cell(source, s.n_cells(), s.n_groups(), "source");
                  py::gil_scoped_release release;

@@ -6,6 +6,51 @@ All notable changes to ndiffusion are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An external source S(t) in the three time-dependent solvers, per unit volume
+  like the fixed-source solvers'. The `source` constructor argument and
+  settable property give a step change at the current time, held until it is
+  changed; `step(dt, source)` gives the value at the end of the step, weighted
+  against the current one as theta S(t + dt) + (1 - theta) S(t), so a smoothly
+  varying source is second order at `theta = 0.5`. `run(dt, n_steps, source)`
+  also takes a callable `source(t)`, evaluated at each step's end time. Without
+  a source, results are unchanged.
+- The within-group CG inner solver (`use_cg`) of the 2-D k-eigenvalue solvers
+  in `FixedSourceSolver2D`, `FixedSourceSolverUnstructured2D`,
+  `TimeDependentSolver2D` and `TimeDependentSolverUnstructured2D`. Groups are
+  still swept by block Gauss-Seidel; each group's spatial solve is
+  Jacobi-preconditioned CG instead of a line or point sweep, and `omega` is not
+  used by it.
+- Five new examples: BIBLIS assembly powers, the flux and importance of the
+  IAEA core, the TWIGL step and ramp transients against the POLCA-T reference,
+  a source-driven subcritical sphere, and a 618-group plutonium sphere in a
+  polyethylene reflector. The 618-group example reads cross-section libraries
+  that are not in the repository, so like the C5G7 quarter core it is not run
+  in CI or the documentation build, and its figure is pre-rendered.
+- `examples/c5g7_quarter_core.py --plot-groups` plots all seven group fluxes
+  next to the material map.
+
+### Changed
+
+- CG is now the default inner solver of all six 2-D solvers; `use_cg=False`
+  selects the line and point sweeps. A sweep stops when the flux changes by
+  less than `epsilon`, which on a fine mesh can be far from converged: a
+  two-group 80 x 80 fixed-source solve stopped 1.4e-6 from the solution, and
+  twenty 1e-4 s steps on a 120 x 120 transient drifted 2e-3 from the converged
+  one. CG is also faster from moderate meshes up - 18x on a 200 x 200
+  fixed-source problem, 3x over SOR at `omega = 1.8` on 80 x 80 triangles - and
+  needs no `omega`. The exception is a transient at small `dt`, where the sweeps
+  end after a few cheap passes: there CG costs 3-5x more per step, because it
+  converges each step. On the k-eigenvalue solvers `NDIFFUSION_KEIG_CG=0`
+  selects Gauss-Seidel when `use_cg` is not given.
+
+### Fixed
+
+- A CG group solve with a zero right-hand side - a group that nothing scatters
+  or fissions into - returns an exactly zero flux. It used to stop at an
+  absolute residual from its warm start, leaving round-off of either sign.
+
 ## [1.1.0] - 2026-10-18
 
 ### Added

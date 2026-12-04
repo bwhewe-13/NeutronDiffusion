@@ -78,9 +78,10 @@ transform is worked out from the vertex correspondence.
 
 ## Solving the system
 
-Each group's system is relaxed point by point - Gauss-Seidel in the
-k-eigenvalue and time-dependent solvers, successive over-relaxation with factor
-`omega` in the fixed-source solver - or, in the k-eigenvalue solver, solved by
-Jacobi-preconditioned conjugate gradients. With the non-orthogonal correction
-active, the sweeps also iterate the correction to consistency. See
-{doc}`iteration`.
+The face coefficient $D_{\text{harm}}\,|E|/d$ is shared by the two cells, so
+each group's system is symmetric and is solved by Jacobi-preconditioned
+conjugate gradients. With `use_cg=False` it is relaxed point by point instead -
+Gauss-Seidel in the k-eigenvalue and time-dependent solvers, successive
+over-relaxation with factor `omega` in the fixed-source solver. With the
+non-orthogonal correction active, the sweeps also iterate the correction to
+consistency. See {doc}`iteration`.

@@ -87,8 +87,8 @@ that keeps the flux and current continuous across interfaces and meets the
 boundary conditions (see {doc}`../theory/nearby_problems`):
 
 ```python
-keig = nd.KEigenSolverUnstructured2D(mats, mesh, bc, use_cg=True)
-adj = nd.KEigenSolverUnstructured2D(nd.make_adjoint_materials(mats), mesh, bc, use_cg=True)
+keig = nd.KEigenSolverUnstructured2D(mats, mesh, bc)
+adj = nd.KEigenSolverUnstructured2D(nd.make_adjoint_materials(mats), mesh, bc)
 fixed = nd.FixedSourceSolverUnstructured2D(mats, mesh, bc)
 r = nd.nearby_k_eigenvalue(keig, fixed, mats, mesh=mesh, bc=bc, adjoint_solver=adj)
 ```

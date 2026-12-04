@@ -126,7 +126,7 @@ public:
         // cap so refined/multi-group keff problems converge rather than warn.
         int    max_inner = 1000,
         bool   verbose   = false,
-        // Inner solver: unset = NDIFFUSION_KEIG_CG env var (GS if absent);
+        // Inner solver: unset = NDIFFUSION_KEIG_CG env var (CG if absent);
         // true = within-group Jacobi-PCG; false = line-TDMA Gauss-Seidel.
         std::optional<bool> use_cg = std::nullopt,
         std::vector<BoundaryCondition> bc_x_left   = {},
@@ -141,10 +141,10 @@ public:
      */
     DiffusionResult solve();
 
-    /// Select the inner within-group linear solver (Option B prototype).
-    /// `false` (default) = line-TDMA Gauss-Seidel; `true` = matrix-free
-    /// Jacobi-preconditioned CG on the symmetrized within-group operator.
-    /// Default is taken from the `NDIFFUSION_KEIG_CG` environment variable.
+    /// Select the inner within-group linear solver.  `true` (the default) =
+    /// matrix-free Jacobi-preconditioned CG on the symmetrized within-group
+    /// operator; `false` = line-TDMA Gauss-Seidel.  When the constructor is not
+    /// given one, the `NDIFFUSION_KEIG_CG` environment variable can set it.
     void set_use_cg(bool v) { use_cg_ = v; }
 
     /// Number of spatial cells - the rows of the flux array.
@@ -238,6 +238,11 @@ public:
      *        reflective.
      * @param bc_y_bottom Robin BC for the bottom y-face; empty means
      *        reflective, which it must stay in RZ when the mesh starts at r = 0.
+     * @param source External source at t = 0 per unit volume,
+     *        `[nx*ny * n_groups]` row-major, held until changed (see
+     *        `set_source`).  Empty (the default) means none.
+     * @param use_cg Within-group solver of each sweep: true (the default) =
+     *        Jacobi-preconditioned CG, false = line-TDMA Gauss-Seidel.
      * @throws std::invalid_argument if `theta` is outside `[0.5, 1]`, or on any
      *         of the usual shape and validation failures.
      */
@@ -257,16 +262,33 @@ public:
         std::vector<double>            initial_precursors = {},
         double theta     = 1.0,
         std::vector<BoundaryCondition> bc_x_left   = {},
-        std::vector<BoundaryCondition> bc_y_bottom = {}
+        std::vector<BoundaryCondition> bc_y_bottom = {},
+        std::vector<double>            source      = {},
+        bool   use_cg    = true
     );
 
     /**
-     * @brief Advance one theta-weighted time step.
+     * @brief Advance one theta-weighted time step, holding the external
+     *        source at its current value.
      *
      * @param dt Time step size in seconds.
      * @throws std::invalid_argument if `dt` is not positive and finite.
      */
     void step(double dt);
+
+    /**
+     * @brief Advance one step with the external source given at its *end*.
+     *
+     * `source` is S(t + dt), weighted against the current source as
+     * theta S(t + dt) + (1 - theta) S(t); afterwards it is the current source.
+     * See TimeDependentSolver::step(double, const std::vector<double>&).
+     *
+     * @param dt     Time step size in seconds.
+     * @param source S(t + dt) per unit volume, `[n_cells * n_groups]`
+     *               row-major; empty means zero.
+     * @throws std::invalid_argument if `dt` or `source` is invalid.
+     */
+    void step(double dt, const std::vector<double>& source);
 
     /**
      * @brief Advance multiple uniform theta-weighted steps.
@@ -300,6 +322,23 @@ public:
      *       included.
      */
     void update_materials(Materials mats);
+
+    /**
+     * @brief Set the external source at the current time.
+     *
+     * A step change at `t_n`, held across every later step until changed.
+     * See TimeDependentSolver::set_source.
+     *
+     * @param source Per unit volume, `[n_cells * n_groups]` row-major; empty
+     *               removes the source.
+     * @throws std::invalid_argument if `source` has the wrong size or a
+     *         non-finite value.
+     */
+    void set_source(std::vector<double> source);
+
+    /// @return The current external source per unit volume,
+    ///         `[n_cells * n_groups]` row-major; empty when there is none.
+    const std::vector<double>& source() const { return source_; }
 
     /// @return Total elapsed simulated time in seconds.
     double time()  const { return time_; }
@@ -345,6 +384,7 @@ private:
     bool   verbose_;
     DelayedNeutronData             delayed_;
     double theta_;
+    bool   use_cg_;
 
     int nx_, ny_, groups_;
     double time_;
@@ -354,6 +394,10 @@ private:
 
     /// Precursor concentrations per unit volume [nx_*ny_ * n_precursor].
     std::vector<double> precursors_;
+
+    /// External source at the current time, per unit volume, public layout
+    /// [nx_*ny_ * groups_]; empty when there is none.
+    std::vector<double> source_;
 
     /// Cached effective-fission-spectrum materials and the (dt, theta) they were
     /// built for; rebuilt only when those or the cross sections change.
@@ -376,6 +420,10 @@ private:
     // Per-cell volumes (for the time-absorption term 1/(v_g*dt)*vol).
     std::vector<double> vol_; ///< Cell volumes [nx_ * ny_]
 
+    /// Symmetrized coefficients for the CG path (see KEigenSolver2D); the
+    /// time-absorption term is added to the diagonal per step.
+    std::vector<double> aWs_, aEs_, aSs_, aNs_, diags_;
+
     /// @return true if the inner iteration met epsilon; `residual` gets the
     ///         final relative change either way.
     bool solve_step(const std::vector<double>& phi_old,
@@ -384,6 +432,8 @@ private:
                     double dt, double& residual);
 
     void build_bands();
+    /// One step; `source_end` is S(t + dt), or null to hold the current source.
+    void advance(double dt, const std::vector<double>* source_end);
     void refresh_chi_effective(double dt);
     void init_precursors(const std::vector<double>& initial_precursors);
     /// Explicit residual `E = -A phi_old + scatter + prompt fission`, in the
@@ -408,6 +458,10 @@ private:
  *
  * Every edge takes a Robin BC per group; left (x=0) and bottom (y=0) default
  * to reflective.
+ *
+ * Groups are swept by block Gauss-Seidel.  Within a group the spatial solve is
+ * matrix-free Jacobi-preconditioned CG on the symmetrized operator, as in
+ * KEigenSolver2D, or with `use_cg = false` line-TDMA Gauss-Seidel.
  */
 class FixedSourceSolver2D {
 public:
@@ -420,12 +474,15 @@ public:
      * @param bc_x       Robin BC for the right x-face, one entry per energy group.
      * @param bc_y       Robin BC for the top y-face, one entry per energy group.
      * @param epsilon    Convergence tolerance on the flux change norm.
-     * @param max_inner  Maximum Gauss-Seidel iterations.
+     * @param max_inner  Maximum sweeps over the energy groups.
      * @param verbose    Print iteration diagnostics if true.
      * @param bc_x_left  Robin BC for the left x-face, one entry per energy
      *                   group; empty (the default) means reflective.
      * @param bc_y_bottom Robin BC for the bottom y-face, likewise.  In RZ it
      *                   must stay reflective when the mesh starts at r = 0.
+     * @param use_cg     Within-group solver: true (the default) =
+     *                   Jacobi-preconditioned CG, false = line-TDMA
+     *                   Gauss-Seidel.
      */
     FixedSourceSolver2D(
         Materials                      mats,
@@ -439,7 +496,8 @@ public:
         int    max_inner = 200,
         bool   verbose   = false,
         std::vector<BoundaryCondition> bc_x_left   = {},
-        std::vector<BoundaryCondition> bc_y_bottom = {}
+        std::vector<BoundaryCondition> bc_y_bottom = {},
+        bool   use_cg    = true
     );
 
     /**
@@ -466,11 +524,24 @@ private:
     double epsilon_;
     int    max_inner_;
     bool   verbose_;
+    bool   use_cg_;
 
     int nx_, ny_, groups_;
 
     std::vector<double> a_W_, a_E_, a_S_, a_N_, diag_;
     std::vector<double> ghost_diag_, ghost_lower_;
+
+    /// Symmetrized coefficients for the CG path (see KEigenSolver2D).
+    std::vector<double> vol_, aWs_, aEs_, aSs_, aNs_, diags_;
+
+    /// Line-TDMA Gauss-Seidel sweeps on the internal-layout source; returns
+    /// the sweep count and sets `residual` to the last relative change.
+    int solve_gs(const std::vector<double>& src, std::vector<double>& phi,
+                 double& residual) const;
+    /// CG group sweeps; same contract, and `cg_ok` reports whether every
+    /// within-group solve of the last sweep met its tolerance.
+    int solve_cg(const std::vector<double>& src, std::vector<double>& phi,
+                 double& residual, bool& cg_ok) const;
 };
 
 // ============================================================================
@@ -517,7 +588,7 @@ public:
         // cap so refined/multi-group keff problems converge rather than warn.
         int    max_inner = 1000,
         bool   verbose   = false,
-        // Inner solver: unset = NDIFFUSION_KEIG_CG env var (GS if absent);
+        // Inner solver: unset = NDIFFUSION_KEIG_CG env var (CG if absent);
         // true = within-group Jacobi-PCG; false = point Gauss-Seidel.
         std::optional<bool> use_cg = std::nullopt
     );
@@ -530,11 +601,11 @@ public:
      */
     DiffusionResult solve();
 
-    /// Select the inner within-group linear solver (Option B prototype).
-    /// `false` (default) = point Gauss-Seidel; `true` = matrix-free
-    /// Jacobi-preconditioned CG. The unstructured FVM operator is already
-    /// volume-integrated and symmetric, so no symmetrization step is needed.
-    /// Default is taken from the `NDIFFUSION_KEIG_CG` environment variable.
+    /// Select the inner within-group linear solver.  `true` (the default) =
+    /// matrix-free Jacobi-preconditioned CG; `false` = point Gauss-Seidel.  The
+    /// unstructured FVM operator is already volume-integrated and symmetric, so
+    /// no symmetrization step is needed.  When the constructor is not given
+    /// one, the `NDIFFUSION_KEIG_CG` environment variable can set it.
     void set_use_cg(bool v) { use_cg_ = v; }
 
     /// Number of spatial cells - the rows of the flux array.
@@ -621,6 +692,11 @@ public:
      * @param theta Time-differencing weight in `[0.5, 1]`.  1 (the default) is
      *        backward Euler, first order; 0.5 is Crank-Nicolson, second order.
      *        See `set_theta`.
+     * @param source External source at t = 0 per unit volume,
+     *        `[n_cells * n_groups]` row-major, held until changed (see
+     *        `set_source`).  Empty (the default) means none.
+     * @param use_cg Within-group solver of each sweep: true (the default) =
+     *        Jacobi-preconditioned CG, false = point Gauss-Seidel.
      * @throws std::invalid_argument if `theta` is outside `[0.5, 1]`, or on any
      *         of the usual shape and validation failures.
      */
@@ -634,16 +710,33 @@ public:
         bool   verbose   = false,
         DelayedNeutronData             delayed = {},
         std::vector<double>            initial_precursors = {},
-        double theta     = 1.0
+        double theta     = 1.0,
+        std::vector<double>            source = {},
+        bool   use_cg    = true
     );
 
     /**
-     * @brief Advance one theta-weighted time step.
+     * @brief Advance one theta-weighted time step, holding the external
+     *        source at its current value.
      *
      * @param dt Time step size in seconds.
      * @throws std::invalid_argument if `dt` is not positive and finite.
      */
     void step(double dt);
+
+    /**
+     * @brief Advance one step with the external source given at its *end*.
+     *
+     * `source` is S(t + dt), weighted against the current source as
+     * theta S(t + dt) + (1 - theta) S(t); afterwards it is the current source.
+     * See TimeDependentSolver::step(double, const std::vector<double>&).
+     *
+     * @param dt     Time step size in seconds.
+     * @param source S(t + dt) per unit volume, `[n_cells * n_groups]`
+     *               row-major; empty means zero.
+     * @throws std::invalid_argument if `dt` or `source` is invalid.
+     */
+    void step(double dt, const std::vector<double>& source);
 
     /**
      * @brief Advance multiple uniform theta-weighted steps.
@@ -677,6 +770,23 @@ public:
      *       included.
      */
     void update_materials(Materials mats);
+
+    /**
+     * @brief Set the external source at the current time.
+     *
+     * A step change at `t_n`, held across every later step until changed.
+     * See TimeDependentSolver::set_source.
+     *
+     * @param source Per unit volume, `[n_cells * n_groups]` row-major; empty
+     *               removes the source.
+     * @throws std::invalid_argument if `source` has the wrong size or a
+     *         non-finite value.
+     */
+    void set_source(std::vector<double> source);
+
+    /// @return The current external source per unit volume,
+    ///         `[n_cells * n_groups]` row-major; empty when there is none.
+    const std::vector<double>& source() const { return source_; }
 
     /// @return Total elapsed simulated time in seconds.
     double time()  const { return time_; }
@@ -719,6 +829,7 @@ private:
     bool   verbose_;
     DelayedNeutronData             delayed_;
     double theta_;
+    bool   use_cg_;
 
     int n_cells_, groups_;
     double time_;
@@ -728,6 +839,10 @@ private:
 
     /// Precursor concentrations per unit volume [n_cells_ * n_precursor].
     std::vector<double> precursors_;
+
+    /// External source at the current time, per unit volume, public layout
+    /// [n_cells_ * groups_]; empty when there is none.
+    std::vector<double> source_;
 
     /// Cached effective-fission-spectrum materials and the (dt, theta) they were
     /// built for; rebuilt only when those or the cross sections change.
@@ -761,6 +876,8 @@ private:
                     const std::vector<double>& qd,
                     const std::vector<double>& expl,
                     double dt, double& residual);
+    /// One step; `source_end` is S(t + dt), or null to hold the current source.
+    void advance(double dt, const std::vector<double>* source_end);
     void refresh_chi_effective(double dt);
     void init_precursors(const std::vector<double>& initial_precursors);
     /// Explicit residual `E = -A phi_old + scatter + prompt fission`, in the
@@ -777,7 +894,9 @@ private:
  * @brief Matrix-free 2-D multigroup neutron diffusion fixed-source solver
  *        on an unstructured triangular/quadrilateral mesh.
  *
- * Solves  A phi = q  using point Gauss-Seidel.
+ * Solves  A phi = q  by block Gauss-Seidel over the groups with each
+ * within-group system solved by Jacobi-preconditioned CG, or with
+ * `use_cg = false` by point SOR.
  *
  * Source layout: [n_cells * n_groups], row-major: `source[c*G+g]`.
  * Values are volumetric; the solver multiplies by cell_area internally
@@ -799,8 +918,11 @@ public:
      *                   correction is lagged, so a non-orthogonal mesh can
      *                   diverge at a smaller omega (above ~1.85 on right
      *                   triangles); the solve then stops early, warns and
-     *                   returns converged = false.
+     *                   returns converged = false.  Not used by the CG path.
      * @param verbose    Print iteration diagnostics if true.
+     * @param use_cg     Within-group solver: true (the default) =
+     *                   Jacobi-preconditioned CG, false = point SOR with
+     *                   relaxation `omega`.
      */
     FixedSourceSolverUnstructured2D(
         Materials                      mats,
@@ -809,7 +931,8 @@ public:
         double epsilon   = 1e-8,
         int    max_inner = 200,
         double omega     = 1.0,
-        bool   verbose   = false
+        bool   verbose   = false,
+        bool   use_cg    = true
     );
 
     /**
@@ -834,6 +957,7 @@ private:
     int    max_inner_;
     double omega_;
     bool   verbose_;
+    bool   use_cg_;
 
     int n_cells_, groups_;
 
@@ -848,4 +972,13 @@ private:
 
     void preprocess_mesh();
     void build_diagonals();
+    /// Point SOR sweeps on the volume-integrated source; returns the sweep
+    /// count, sets `residual` to the last relative change and `diverged` if
+    /// the sweeps were stopped for growing.
+    int solve_sor(const std::vector<double>& src, std::vector<double>& phi,
+                  double& residual, double& best, bool& diverged) const;
+    /// CG group sweeps; `cg_ok` reports whether every within-group solve of
+    /// the last sweep met its tolerance.
+    int solve_cg(const std::vector<double>& src, std::vector<double>& phi,
+                 double& residual, bool& cg_ok) const;
 };

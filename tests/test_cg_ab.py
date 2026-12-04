@@ -1,6 +1,7 @@
 """
-A/B regression for the Option B prototype: matrix-free Jacobi-preconditioned CG
-as the within-group inner solver, versus the default Gauss-Seidel.
+A/B regression for the k-eigenvalue inner solvers: matrix-free
+Jacobi-preconditioned CG within each group (the default) versus the Gauss-Seidel
+sweeps.
 
 The CG path is a drop-in replacement for the spatial inner solve inside the same
 power iteration, so for a *converged* problem it must reproduce the GS keff and
@@ -10,9 +11,9 @@ flux shape to tight tolerance. These tests:
   2. Assert CG keff is stable under mesh refinement with default settings
      (the property the O(n^2) GS sweep struggles with - see solver_2d.hpp).
 
-The inner solver is selected per-instance with `set_use_cg(True/False)`; the
-default (and the existing suite) is unaffected. It can also be forced globally
-with the NDIFFUSION_KEIG_CG environment variable.
+The inner solver is selected per-instance with `set_use_cg(True/False)`. When a
+solver is not given one, NDIFFUSION_KEIG_CG=0 in the environment selects
+Gauss-Seidel.
 """
 
 import warnings
@@ -260,3 +261,24 @@ class TestRoundOffFloor:
             [vacuum()] * 2, epsilon=1e-16, max_outer=3, max_inner=self.MAX_INNER,
         )
         assert _inner_warnings(s) == []
+
+
+class TestSourcelessGroup:
+    """A group that nothing scatters or fissions into has exactly zero flux.
+    In two_group_mat the only transfer is up-scatter out of the thermal group,
+    so it gets no source at all and CG must return exactly zero there."""
+
+    def test_structured(self):
+        s = nd.KEigenSolver2D(two_group_mat(), [0] * 100, linspace(0.0, 80.0, 11),
+                              linspace(0.0, 80.0, 11), nd.Geometry2D.XY,
+                              [vacuum()] * 2, [vacuum()] * 2, use_cg=True)
+        flux = s.solve().flux
+        assert np.all(flux[:, 1] == 0.0)
+        assert np.all(flux[:, 0] > 0.0)
+
+    def test_unstructured(self):
+        s = nd.KEigenSolverUnstructured2D(two_group_mat(), make_quad_mesh(10, 10, 80.0, 80.0),
+                                          [vacuum()] * 2, use_cg=True)
+        flux = s.solve().flux
+        assert np.all(flux[:, 1] == 0.0)
+        assert np.all(flux[:, 0] > 0.0)

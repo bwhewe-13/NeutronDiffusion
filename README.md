@@ -24,14 +24,16 @@ and a discretization-error estimator.
 - k-eigenvalue, fixed-source and time-dependent solvers on 1-D slab, cylinder
   and sphere meshes, 2-D structured XY and RZ meshes, and 2-D unstructured
   polygonal meshes - nine solvers, all built and run the same way
-- Matrix-free throughout: tridiagonal (Thomas) solves inside a Gauss-Seidel
-  group sweep on structured meshes, and a cell-centered finite volume scheme
-  with a deferred non-orthogonal correction on unstructured ones, so triangles
-  and skewed cells stay second order
+- Matrix-free throughout: a Gauss-Seidel sweep over the groups with tridiagonal
+  (Thomas) solves in 1-D and Jacobi-preconditioned conjugate gradients in 2-D,
+  and a cell-centered finite volume scheme with a deferred non-orthogonal
+  correction on unstructured meshes, so triangles and skewed cells stay second
+  order
 - Robin boundary conditions on every edge (vacuum, reflective, albedo),
   boundary tags and periodic boundaries on unstructured meshes
 - Delayed neutron precursors, theta-weighted time differencing up to
-  Crank-Nicolson, and mid-transient perturbations
+  Crank-Nicolson, mid-transient perturbations and time-dependent external
+  sources
 - Gmsh import, material assignment separate from the geometry, and preset
   Cartesian and hexagonal cores with symmetry sectors
 - Published two-group benchmarks (Ringhals, TWIGL, IAEA, BIBLIS) and a

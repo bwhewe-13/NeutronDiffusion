@@ -880,6 +880,32 @@ inline double non_orthogonal_correction(
     return sign * d_face * (gfx * f.tx + gfy * f.ty);
 }
 
+// out = A_g v for the within-group FVM operator of group g: the diagonal
+// `diag` (n_cells entries - a_diag_base for the group, or a copy with the
+// time-absorption term added) minus the interior-face couplings.  Boundary
+// faces are already in the diagonal.  The deferred non-orthogonal correction
+// is not part of it; the callers put that on the right-hand side.
+void apply_fvm_group(int g, int n_cells, const Materials& mats,
+                     const std::vector<int>& material_id,
+                     const std::vector<FaceUnstructured2D>& faces,
+                     const std::vector<std::vector<int>>& cell_faces,
+                     const double* diag,
+                     const std::vector<double>& v,
+                     std::vector<double>& out) {
+    for (int c = 0; c < n_cells; ++c) {
+        double s = diag[c] * v[c];
+        for (int fi : cell_faces[c]) {
+            const FaceUnstructured2D& f = faces[fi];
+            if (f.c1 < 0) continue;
+            const int nbr = (f.c0 == c) ? f.c1 : f.c0;
+            const double D0 = mats.d(material_id[c],   g);
+            const double D1 = mats.d(material_id[nbr], g);
+            s -= d_harm(D0, D1) * f.a_coef * v[nbr];
+        }
+        out[c] = s;
+    }
+}
+
 }  // namespace
 
 // ============================================================================
@@ -901,7 +927,7 @@ KEigenSolverUnstructured2D::KEigenSolverUnstructured2D(
       max_inner_ (max_inner),
       verbose_   (verbose),
       use_cg_    (use_cg.value_or(
-                      ndiffusion::detail::env_flag("NDIFFUSION_KEIG_CG"))),
+                      ndiffusion::detail::env_flag("NDIFFUSION_KEIG_CG", true))),
       n_cells_   (0),
       groups_    (mats_.n_groups)
 {
@@ -1011,7 +1037,7 @@ bool KEigenSolverUnstructured2D::solve_A_gs(
 }
 
 // ============================================================================
-// KEigenSolverUnstructured2D - linear solve  (Option B: within-group CG)
+// KEigenSolverUnstructured2D - linear solve  (within-group CG)
 //
 // Block Gauss-Seidel over energy groups; each within-group SPD system is solved
 // with matrix-free Jacobi-preconditioned CG. The FVM operator is already
@@ -1026,24 +1052,13 @@ bool KEigenSolverUnstructured2D::solve_A_cg(
     // Within-group symmetric operator for group g:  out = A_g * v.
     auto apply_Ag = [this](int g, const std::vector<double>& v,
                            std::vector<double>& out) {
-        const int base = g * n_cells_;
-        for (int c = 0; c < n_cells_; ++c) {
-            double s = a_diag_base_[base + c] * v[c];
-            for (int fi : cell_faces_[c]) {
-                const FaceUnstructured2D& f = faces_[fi];
-                if (f.c1 < 0) continue;
-                const int nbr = (f.c0 == c) ? f.c1 : f.c0;
-                const double D0 = mats_.d(mesh_.material_id[c],   g);
-                const double D1 = mats_.d(mesh_.material_id[nbr], g);
-                s -= d_harm(D0, D1) * f.a_coef * v[nbr];
-            }
-            out[c] = s;
-        }
+        apply_fvm_group(g, n_cells_, mats_, mesh_.material_id, faces_, cell_faces_,
+                        &a_diag_base_[g * n_cells_], v, out);
     };
 
     std::vector<double> rhs_g(n_cells_), x_g(n_cells_), phi_prev, gx, gy;
     const int    max_cg = 2 * n_cells_ + 50;
-    const double cg_tol = std::min(epsilon_ * 1e-2, 1e-9);
+    const double cg_tol = cg_tolerance(epsilon_);
     const bool   one_sweep = groups_ == 1 && orthogonal_;
 
     // With the non-orthogonal correction active the sweeps take a dozen or so
@@ -1147,7 +1162,9 @@ TimeDependentSolverUnstructured2D::TimeDependentSolverUnstructured2D(
     double epsilon, int max_inner, bool verbose,
     DelayedNeutronData             delayed,
     std::vector<double>            initial_precursors,
-    double theta
+    double theta,
+    std::vector<double>            source,
+    bool use_cg
 ):
       mats_      (std::move(mats)),
       mesh_      (std::move(mesh)),
@@ -1157,6 +1174,7 @@ TimeDependentSolverUnstructured2D::TimeDependentSolverUnstructured2D(
       verbose_   (verbose),
       delayed_   (std::move(delayed)),
       theta_     (theta),
+      use_cg_    (use_cg),
       n_cells_   (0),
       groups_    (mats_.n_groups),
       time_      (0.0),
@@ -1181,6 +1199,8 @@ TimeDependentSolverUnstructured2D::TimeDependentSolverUnstructured2D(
     validate_material_ids(mesh_.material_id, mats_.n_mat, "material_id");
     validate_bc_unstructured(bc_, groups_, faces_);
     validate_theta(theta_);
+    validate_source(source, n_cells_, groups_);
+    source_ = std::move(source);
     build_diagonals();
     // chi_eff at dt = 0 is the prompt spectrum (1-beta) chi_p.
     prompt_mats_ = build_chi_effective(mats_, delayed_, 0.0);
@@ -1233,6 +1253,11 @@ void TimeDependentSolverUnstructured2D::refresh_chi_effective(double dt) {
 void TimeDependentSolverUnstructured2D::set_theta(double theta) {
     validate_theta(theta);
     theta_ = theta;
+}
+
+void TimeDependentSolverUnstructured2D::set_source(std::vector<double> source) {
+    validate_source(source, n_cells_, groups_);
+    source_ = std::move(source);
 }
 
 void TimeDependentSolverUnstructured2D::update_materials(Materials mats) {
@@ -1335,8 +1360,26 @@ bool TimeDependentSolverUnstructured2D::solve_step(
     bool converged = false;
     FissionAccelerator accel;
 
+    // CG path: each group's diagonal with the time-absorption term, fixed for
+    // the step.
+    std::vector<double> diag_t, rhs_g, x_g;
+    const int    max_cg = 2 * n_cells_ + 50;
+    const double cg_tol = cg_tolerance(epsilon_);
+    if (use_cg_) {
+        diag_t.resize(static_cast<std::size_t>(groups_) * n_cells_);
+        for (int g = 0; g < groups_; ++g) {
+            const double inv_v_dt = 1.0 / (mats_.v(g) * theta_ * dt);
+            for (int c = 0; c < n_cells_; ++c)
+                diag_t[g * n_cells_ + c] =
+                    a_diag_base_[g * n_cells_ + c] + inv_v_dt * cell_area_[c];
+        }
+        rhs_g.resize(n_cells_);
+        x_g.resize(n_cells_);
+    }
+
     for (int inner = 0; inner < max_inner_; ++inner) {
         phi_iter = phi_;
+        bool cg_ok = true;
         if (!orthogonal_)
             cell_gradients(bc_, groups_, n_cells_, faces_, phi_, gx, gy);
 
@@ -1345,7 +1388,38 @@ bool TimeDependentSolverUnstructured2D::solve_step(
         accumulate_fission(chi_eff_mats_, mesh_.material_id, groups_,
                            n_cells_, n_cells_, &cell_area_, phi_, fis);
 
-        for (int c = 0; c < n_cells_; ++c) {
+        for (int g = 0; use_cg_ && g < groups_; ++g) {
+            const int    base     = g * n_cells_;
+            const double inv_v_dt = 1.0 / (mats_.v(g) * theta_ * dt);
+            for (int c = 0; c < n_cells_; ++c) {
+                const int    mat  = mesh_.material_id[c];
+                const double area = cell_area_[c];
+                double r = inv_v_dt * phi_old[base + c] * area + fis[base + c]
+                         + qd[base + c];
+                if (theta_ < 1.0) r += ex_weight * expl[base + c];
+                for (int gp = 0; gp < groups_; ++gp)
+                    if (gp != g)
+                        r += mats_.sig_s(mat, g, gp) * phi_[gp * n_cells_ + c] * area;
+                if (!orthogonal_)
+                    for (int fi : cell_faces_[c])
+                        r += non_orthogonal_correction(
+                            faces_[fi], c, g, n_cells_, mats_,
+                            mesh_.material_id, gx, gy);
+                rhs_g[c] = r;
+                x_g[c]   = phi_[base + c];
+            }
+            bool ok = false;
+            cg_solve(n_cells_, rhs_g, x_g, &diag_t[base], cg_tol, max_cg,
+                     [&](const std::vector<double>& v, std::vector<double>& o) {
+                         apply_fvm_group(g, n_cells_, mats_, mesh_.material_id,
+                                         faces_, cell_faces_, &diag_t[base], v, o);
+                     },
+                     ok);
+            if (!ok) cg_ok = false;
+            for (int c = 0; c < n_cells_; ++c) phi_[base + c] = x_g[c];
+        }
+
+        for (int c = 0; !use_cg_ && c < n_cells_; ++c) {
             const int    mat  = mesh_.material_id[c];
             const double area = cell_area_[c];
 
@@ -1386,7 +1460,7 @@ bool TimeDependentSolverUnstructured2D::solve_step(
 
         // Relative criterion - the physical flux magnitude can be large.
         residual = rel_l2_diff(phi_, phi_iter);
-        if (residual < epsilon_) { converged = true; break; }
+        if (residual < epsilon_) { converged = cg_ok; break; }
 
         accel.accelerate(phi_, phi_iter);
     }
@@ -1395,6 +1469,17 @@ bool TimeDependentSolverUnstructured2D::solve_step(
 }
 
 void TimeDependentSolverUnstructured2D::step(double dt) {
+    advance(dt, nullptr);
+}
+
+void TimeDependentSolverUnstructured2D::step(double dt,
+                                             const std::vector<double>& source) {
+    validate_source(source, n_cells_, groups_);
+    advance(dt, &source);
+}
+
+void TimeDependentSolverUnstructured2D::advance(
+    double dt, const std::vector<double>* source_end) {
     validate_dt(dt);
 
     const std::vector<double> phi_old = phi_;
@@ -1410,11 +1495,14 @@ void TimeDependentSolverUnstructured2D::step(double dt) {
 
     // Delayed source from the old kinetics state.  Precursors are stored per
     // unit volume, so the cell area is applied here, where Q_d enters the
-    // volume-integrated FVM right-hand side.
+    // volume-integrated FVM right-hand side - and likewise for the external
+    // source.
     std::vector<double> qd;
     accumulate_delayed_source(delayed_, mesh_.material_id, groups_,
                               n_cells_, n_cells_, dt, theta_, &cell_area_,
                               precursors_, production_old, qd);
+    add_step_source(source_end ? *source_end : source_, source_,
+                    groups_, n_cells_, n_cells_, theta_, &cell_area_, qd);
 
     // Explicit half of the theta weighting.  Skipped entirely at theta = 1.
     std::vector<double> expl;
@@ -1433,6 +1521,7 @@ void TimeDependentSolverUnstructured2D::step(double dt) {
                           production, production_old, precursors_);
     }
 
+    if (source_end) source_ = *source_end;
     time_  += dt;
     steps_ += 1;
 
@@ -1471,7 +1560,7 @@ FixedSourceSolverUnstructured2D::FixedSourceSolverUnstructured2D(
     Materials          mats,
     UnstructuredMesh2D mesh,
     std::vector<BoundaryCondition> bc,
-    double epsilon, int max_inner, double omega, bool verbose
+    double epsilon, int max_inner, double omega, bool verbose, bool use_cg
 ):
       mats_      (std::move(mats)),
       mesh_      (std::move(mesh)),
@@ -1480,6 +1569,7 @@ FixedSourceSolverUnstructured2D::FixedSourceSolverUnstructured2D(
       max_inner_ (max_inner),
       omega_     (omega),
       verbose_   (verbose),
+      use_cg_    (use_cg),
       n_cells_   (0),
       groups_    (mats_.n_groups)
 {
@@ -1512,7 +1602,7 @@ void FixedSourceSolverUnstructured2D::build_diagonals() {
 }
 
 // ============================================================================
-// FixedSourceSolverUnstructured2D - solve  A*phi = source  (point GS)
+// FixedSourceSolverUnstructured2D - solve  A*phi = source
 // ============================================================================
 
 FixedSourceResult FixedSourceSolverUnstructured2D::solve(
@@ -1529,13 +1619,29 @@ FixedSourceResult FixedSourceSolverUnstructured2D::solve(
     unpack_flux(source, n_cells_, groups_, n_cells_, &cell_area_, src_vol);
 
     std::vector<double> phi(groups_ * n_cells_, 0.0);
-    std::vector<double> phi_prev;
-
     double residual = 1.0;
     double best     = 1.0;   // smallest residual so far, for divergence
     bool   diverged = false;
-    int    iter     = 0;     // sweeps performed
-    std::vector<double> gx, gy;
+    bool   cg_ok    = true;
+    const int iter = use_cg_ ? solve_cg(src_vol, phi, residual, cg_ok)
+                             : solve_sor(src_vol, phi, residual, best, diverged);
+
+    std::vector<double> flux_out;
+    pack_flux(phi, n_cells_, groups_, n_cells_, flux_out);
+    const bool converged = residual < epsilon_ && cg_ok;
+    if (diverged)
+        warn_source_diverged("FixedSourceSolverUnstructured2D", iter, omega_, residual, best);
+    else if (!converged)
+        warn_source_not_converged("FixedSourceSolverUnstructured2D", max_inner_, residual);
+    return {flux_out, iter, residual, converged, groups_};
+}
+
+int FixedSourceSolverUnstructured2D::solve_sor(const std::vector<double>& src_vol,
+                                               std::vector<double>& phi,
+                                               double& residual, double& best,
+                                               bool& diverged) const {
+    std::vector<double> phi_prev, gx, gy;
+    int iter = 0;     // sweeps performed
 
     while (iter < max_inner_) {
         check_interrupt();
@@ -1597,13 +1703,75 @@ FixedSourceResult FixedSourceSolverUnstructured2D::solve(
         }
         best = std::min(best, residual);
     }
+    return iter;
+}
 
-    std::vector<double> flux_out;
-    pack_flux(phi, n_cells_, groups_, n_cells_, flux_out);
-    const bool converged = residual < epsilon_;
-    if (diverged)
-        warn_source_diverged("FixedSourceSolverUnstructured2D", iter, omega_, residual, best);
-    else if (!converged)
-        warn_source_not_converged("FixedSourceSolverUnstructured2D", max_inner_, residual);
-    return {flux_out, iter, residual, converged, groups_};
+// Block Gauss-Seidel over the groups with each within-group system solved by
+// CG, as in KEigenSolverUnstructured2D::solve_A_cg.  On an orthogonal mesh the
+// group solves are exact, so a single group or pure downscatter is done after
+// one sweep - the second finds every CG converged at its warm start and moves
+// nothing.  Off one, the explicit non-orthogonal correction has to be iterated
+// too; until it settles each sweep's right-hand side still moves by about the
+// last sweep's change, so the CG tolerance follows that change and only a sweep
+// solved to cg_tol may end the loop.
+int FixedSourceSolverUnstructured2D::solve_cg(const std::vector<double>& src_vol,
+                                              std::vector<double>& phi,
+                                              double& residual, bool& cg_ok) const {
+    std::vector<double> rhs_g(n_cells_), x_g(n_cells_), phi_prev, gx, gy;
+    const int    max_cg = 2 * n_cells_ + 50;
+    const double cg_tol = cg_tolerance(epsilon_);
+    SweepFloor floor;
+
+    double change = 1.0;
+    int iter = 0;
+    while (iter < max_inner_) {
+        check_interrupt();
+        ++iter;
+        const double tol = orthogonal_ ? cg_tol : std::max(cg_tol, 1e-2 * change);
+        phi_prev = phi;
+        cg_ok = true;
+        if (!orthogonal_)
+            cell_gradients(bc_, groups_, n_cells_, faces_, phi, gx, gy);
+
+        for (int g = 0; g < groups_; ++g) {
+            const int base = g * n_cells_;
+            for (int c = 0; c < n_cells_; ++c) {
+                const int mat = mesh_.material_id[c];
+                double r = src_vol[base + c];
+                for (int gp = 0; gp < groups_; ++gp)
+                    if (gp != g)
+                        r += mats_.sig_s(mat, g, gp) * phi[gp * n_cells_ + c] *
+                             cell_area_[c];
+                if (!orthogonal_)
+                    for (int fi : cell_faces_[c])
+                        r += non_orthogonal_correction(
+                            faces_[fi], c, g, n_cells_, mats_,
+                            mesh_.material_id, gx, gy);
+                rhs_g[c] = r;
+                x_g[c]   = phi[base + c];
+            }
+
+            bool ok = false;
+            cg_solve(n_cells_, rhs_g, x_g, &a_diag_base_[base], tol, max_cg,
+                     [&](const std::vector<double>& v, std::vector<double>& o) {
+                         apply_fvm_group(g, n_cells_, mats_, mesh_.material_id,
+                                         faces_, cell_faces_, &a_diag_base_[base],
+                                         v, o);
+                     },
+                     ok);
+            if (!ok) cg_ok = false;
+
+            for (int c = 0; c < n_cells_; ++c) phi[base + c] = x_g[c];
+        }
+
+        change   = rel_l2_diff(phi, phi_prev);
+        residual = change;
+
+        if (verbose_)
+            std::printf("Sweep: %3d  residual: %.2e\n", iter, residual);
+
+        if ((tol == cg_tol && change < epsilon_) || floor.reached(change))
+            break;
+    }
+    return iter;
 }

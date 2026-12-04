@@ -51,11 +51,12 @@ bibtex_default_style = "plain"
 bibtex_reference_style = "author_year"
 
 # Every example runs at build time except the C5G7 quarter core, which takes
-# minutes and needs gmsh and h5py; its figure is pre-rendered.
+# minutes and needs gmsh and h5py, and the 618-group sphere, which reads the
+# libraries in data/ (not in the repository); their figures are pre-rendered.
 sphinx_gallery_conf = {
     "examples_dirs": "../examples",
     "gallery_dirs": "auto_examples",
-    "filename_pattern": r"/(?!c5g7_)[^/]+\.py$",
+    "filename_pattern": r"/(?!c5g7_|sphere_spectrum)[^/]+\.py$",
     "ignore_pattern": r"(^|[\\/])_[^\\/]*\.py$",
     "within_subsection_order": "FileNameSortKey",
     "download_all_examples": False,

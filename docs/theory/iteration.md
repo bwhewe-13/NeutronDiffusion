@@ -8,24 +8,42 @@ one group at a time and couples the groups, and fission, by iteration.
 | Mesh | Within-group solve |
 |---|---|
 | 1-D | direct tridiagonal solve (Thomas algorithm) |
-| 2-D structured | line relaxation: a tridiagonal solve along each row in $x$, sweeping the rows |
-| 2-D unstructured | point Gauss-Seidel; successive over-relaxation in the fixed-source solver |
+| 2-D | Jacobi-preconditioned conjugate gradients |
 
-The within-group operator - leakage plus removal - is symmetric positive
-definite, so the 2-D k-eigenvalue solvers can instead solve it with a
-Jacobi-preconditioned conjugate gradient method (`use_cg=True`). Its iteration
-count grows with the square root of the condition number rather than the
-condition number itself, so it pulls ahead as the mesh is refined; the
-k-eigenvalue and flux shape are the same either way.
+The within-group operator - leakage plus removal, plus $1/(v_g\Delta t)$ in a
+time step - is symmetric positive definite once each row is multiplied by its
+cell volume (the finite-volume form already is), so every 2-D solver solves it
+with a matrix-free, Jacobi-preconditioned conjugate gradient method, to a
+relative residual of $\min(\epsilon/100, 10^{-9})$. The iteration count grows
+with the square root of the condition number rather than the condition number
+itself, so it pulls ahead of a relaxation sweep as the mesh is refined.
+
+`use_cg=False` selects the relaxation sweeps instead: line relaxation on a
+structured mesh (a tridiagonal solve along each row in $x$, sweeping the rows)
+and point Gauss-Seidel on an unstructured one, over-relaxed by `omega` in the
+fixed-source solver. They are kept for comparison; they are slower, and less
+accurate at the same `epsilon`. A sweep stops once it changes the flux by less
+than `epsilon`, but on a fine mesh it converges so slowly that a small change
+says little about the remaining error. A two-group, 80 x 80 fixed-source problem stopped at a change
+of $10^{-8}$ is still $1.4\times10^{-6}$ from the solution. Transients are hit
+harder: at small $\Delta t$ each step is easy and ends after a few sweeps, so on
+a 120 x 120 mesh twenty steps of $10^{-4}$ s at the default `epsilon` drift
+$2\times10^{-3}$ from the converged transient, against $5\times10^{-10}$ with
+conjugate gradients.
 
 ## Across groups
 
 Scattering couples the groups. Each sweep solves the groups in turn, from fast
 to thermal, using the newest flux of every other group in the in-scatter
-source (Gauss-Seidel). With down-scatter only and a direct within-group solve,
-as in 1-D, one sweep is exact. Otherwise - up-scatter, the relaxation methods in
-2-D, or the deferred correction on a non-orthogonal unstructured mesh - the
-sweep repeats until the flux stops changing.
+source (Gauss-Seidel). With down-scatter only and an exact within-group solve -
+Thomas in 1-D, conjugate gradients in 2-D - one sweep is exact, and a fixed-source
+solve stops after a second that changes nothing. Otherwise - up-scatter, the
+relaxation sweeps, or the deferred correction on a non-orthogonal unstructured
+mesh - the sweep repeats until the flux stops changing. On a non-orthogonal mesh
+the conjugate gradient tolerance follows the sweep's change until the correction
+has settled, since solving each group tightly against a right-hand side that is
+still moving is wasted work; only a tightly solved sweep can end the
+iteration.
 
 ## Power iteration
 
@@ -58,7 +76,7 @@ cap warns.
 
 A time step is a fixed-source-like solve with a $1/(v_g \Delta t)$ term added to
 the removal, and the fission source treated implicitly - reassembled from the
-newest flux inside the Gauss-Seidel sweep. That keeps the scheme stable through
+newest flux inside the group sweep. That keeps the scheme stable through
 a supercritical transient, but the sweep then has to resolve the multiplication
 as well as the scatter coupling, and only the $1/(v\Delta t)$ term keeps the
 iteration contracting. Near critical it converges at roughly $k$ per sweep.

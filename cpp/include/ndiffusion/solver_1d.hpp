@@ -241,14 +241,16 @@ private:
  *                    + sum_{gp!=g} sigma_s(g<-gp) * phi_gp          [scatter]
  *                    + (1-beta) chi_p,g * F                         [prompt]
  *                    + sum_i chi_d,i,g * lambda_i * C_i             [delayed]
+ *                    + S_g(t)                                       [external]
  *   dC_i/dt = beta_i * F - lambda_i * C_i,   F = sum_gp nu_sigf_gp phi_gp
  * @endcode
- * using **backward Euler** time differencing.
+ * using theta-weighted time differencing (backward Euler by default).
  *
  * @par Time-stepping algorithm
  * 1. The precursor equation is integrated in closed form, folding the delayed
  *    source into a dt-dependent effective fission spectrum `chi_eff` plus a
- *    source `Q_d` known from the old precursors (see solver_detail.hpp).
+ *    source `Q_d` known from the old precursors (see solver_detail.hpp).  The
+ *    external source, known at both ends of the step, joins `Q_d`.
  * 2. The time-absorption term `1/(v_g * dt)` is added to the spatial
  *    diagonal, so the modified per-group system is still tridiagonal.
  * 3. A Gauss-Seidel sweep over groups resolves the implicit scatter coupling
@@ -299,6 +301,9 @@ public:
      *                      Crank-Nicolson, second order.  See `set_theta`.
      * @param bc_left       Left (inner) Robin BC, one entry per energy group.
      *                      Empty (the default) means reflective.
+     * @param source        External source at t = 0 per unit volume,
+     *                      `[cells * n_groups]` row-major, held until changed
+     *                      (see `set_source`).  Empty (the default) means none.
      *
      * @throws std::invalid_argument if `bc.size() != mats.n_groups`,
      *         `bc_left` is invalid (see KEigenSolver),
@@ -306,7 +311,7 @@ public:
      *         `initial_flux.size() != cells * n_groups` (when non-empty),
      *         the delayed data is inconsistent with `mats`,
      *         `initial_precursors.size() != cells * n_precursor` (when non-empty),
-     *         or `theta` is outside `[0.5, 1]`.
+     *         `theta` is outside `[0.5, 1]`, or `source` is invalid.
      */
     TimeDependentSolver(
         Materials                      mats,
@@ -321,18 +326,35 @@ public:
         DelayedNeutronData             delayed = {},
         std::vector<double>            initial_precursors = {},
         double theta     = 1.0,
-        std::vector<BoundaryCondition> bc_left = {}
+        std::vector<BoundaryCondition> bc_left = {},
+        std::vector<double>            source  = {}
     );
 
     /**
      * @brief Advance the solution by one theta-weighted time step.
      *
      * Updates the internal flux state and increments `time()` and `steps()`.
+     * The external source, if any, is held at its current value.
      *
      * @param dt Time step size (s).
      * @throws std::invalid_argument if `dt` is not positive and finite.
      */
     void step(double dt);
+
+    /**
+     * @brief Advance one step with the external source given at its *end*.
+     *
+     * `source` is S(t + dt).  The step weights it against the current source,
+     * theta S(t + dt) + (1 - theta) S(t), so backward Euler uses the new value
+     * alone and Crank-Nicolson integrates a smoothly varying source to second
+     * order.  Afterwards `source` is the current source.
+     *
+     * @param dt     Time step size (s).
+     * @param source S(t + dt) per unit volume, `[cells * n_groups]` row-major;
+     *               empty means zero.
+     * @throws std::invalid_argument if `dt` or `source` is invalid.
+     */
+    void step(double dt, const std::vector<double>& source);
 
     /**
      * @brief Advance @p n_steps uniform steps of size @p dt and return the result.
@@ -378,6 +400,25 @@ public:
      *       from the new data too.
      */
     void update_materials(Materials mats);
+
+    /**
+     * @brief Set the external source at the current time.
+     *
+     * A step change at `t_n`: the new value holds across the whole of the next
+     * step, at either end of the theta weighting, and every step after until
+     * it is changed again.  For a source that varies smoothly in time, pass
+     * each step's end value to `step(dt, source)` instead.
+     *
+     * @param source Per unit volume, `[cells * n_groups]` row-major; empty
+     *               removes the source.
+     * @throws std::invalid_argument if `source` has the wrong size or a
+     *         non-finite value.
+     */
+    void set_source(std::vector<double> source);
+
+    /// @return The current external source per unit volume,
+    ///         `[cells * n_groups]` row-major; empty when there is none.
+    const std::vector<double>& source() const { return source_; }
 
     /// @return Total elapsed simulated time in seconds.
     double time()  const { return time_; }
@@ -441,6 +482,10 @@ private:
     /// Precursor concentrations per unit volume [cells_ * n_precursor].
     std::vector<double> precursors_;
 
+    /// External source at the current time, per unit volume, public layout
+    /// [cells_ * groups_]; empty when there is none.
+    std::vector<double> source_;
+
     /// Cached effective-fission-spectrum materials and the (dt, theta) they were
     /// built for; rebuilt only when those or the cross sections change.
     Materials chi_eff_mats_;
@@ -459,6 +504,8 @@ private:
     double time_;   ///< Elapsed simulated time (s)
     int    steps_;  ///< Number of steps taken
 
+    /// One step; `source_end` is S(t + dt), or null to hold the current source.
+    void advance(double dt, const std::vector<double>* source_end);
     /// Rebuild `chi_eff_mats_` if `dt` or `theta_` differs from the cached value.
     void refresh_chi_effective(double dt);
     /// Seed `precursors_` from `initial_precursors`, or from equilibrium.

@@ -99,7 +99,7 @@ for n in ns:
         nd.assign_materials(mesh, layouts.homogeneous())
         bc = layouts.boundary_conditions(mesh, D=[1.4, 0.4], albedo=0.0)
         ks.append(nd.KEigenSolverUnstructured2D(mats, mesh, bc, epsilon=1e-10,
-                                                max_outer=5000, use_cg=True).solve().keff)
+                                                max_outer=5000).solve().keff)
     spreads.append(max(ks) - min(ks))
     print(f"pitch {p:5.2f} cm: keff {ks[0]:.6f}, spread {spreads[-1] * 1e5:7.2f} pcm")
 

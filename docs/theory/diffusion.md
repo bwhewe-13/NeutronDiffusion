@@ -22,10 +22,11 @@ production gives the three problems the solvers handle:
 |---|---|
 | k-eigenvalue | $A\phi = \frac{1}{k} F\phi$, no external source |
 | fixed source | $A\phi = q$, no fission |
-| time dependent | $\frac{1}{v_g}\frac{\partial \phi_g}{\partial t} = -(A\phi)_g + (F\phi)_g + \text{delayed}$ |
+| time dependent | $\frac{1}{v_g}\frac{\partial \phi_g}{\partial t} = -(A\phi)_g + (F\phi)_g + \text{delayed} + S_g(t)$ |
 
 The fixed-source solvers carry no fission term: a subcritical multiplying system
-with a source is outside their scope. The time-dependent equations and delayed
+with a source is outside their scope, though it is the long-time limit of a
+time-dependent solve driven by that source. The time-dependent equations and delayed
 neutrons are in {doc}`kinetics`.
 
 ## Removal and scatter

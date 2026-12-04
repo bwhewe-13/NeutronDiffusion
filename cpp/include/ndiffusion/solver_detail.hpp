@@ -584,6 +584,64 @@ inline void accumulate_delayed_source(const DelayedNeutronData& delayed,
     }
 }
 
+// ============================================================================
+// External source of the time-dependent solvers
+// ============================================================================
+//
+// An external source S(t) enters the theta-weighted balance the same way as the
+// rest of the right-hand side, theta S^{n+1} + (1-theta) S^n, and dividing the
+// step through by theta (as the derivation above does) leaves
+//
+//     S^{n+1} + ((1-theta)/theta) S^n,
+//
+// a known term for the whole step.  It is added to Q_d, which already is
+// exactly that: a known source in the internal layout, weighted the way each
+// solver's right-hand side is.  At theta = 1 the old value is multiplied by
+// 0.0, so backward Euler uses S^{n+1} alone.
+
+/// Throw std::invalid_argument unless `source` is a usable external source:
+/// `cells * groups` finite values, or empty (no source).  Checked up front
+/// because the flux is solver state - a NaN source would poison every later
+/// step, as a bad dt would.
+inline void validate_source(const std::vector<double>& source,
+                            int cells, int groups) {
+    if (source.empty()) return;
+    if (source.size() != static_cast<std::size_t>(cells) * groups)
+        throw std::invalid_argument(
+            "source must have n_cells * n_groups elements (got " +
+            std::to_string(source.size()) + ", expected " +
+            std::to_string(static_cast<std::size_t>(cells) * groups) + ")");
+    for (double q : source)
+        if (!std::isfinite(q))
+            throw std::invalid_argument("source must be finite");
+}
+
+/// Add the external source of one theta step to `out` (internal layout
+/// `[g*stride+c]`, already sized): `S^{n+1} + ((1-theta)/theta) S^n`, each cell
+/// scaled by `weight[c]` (cell area for the FVM solver, `nullptr` for the
+/// per-unit-volume finite-difference solvers).
+///
+/// `q_new` and `q_old` are per unit volume in the public `[c*groups+g]`
+/// layout; an empty one means zero.  `out` is untouched when both are empty,
+/// so a solver without a source does exactly the arithmetic it always did.
+inline void add_step_source(const std::vector<double>& q_new,
+                            const std::vector<double>& q_old,
+                            int groups, int cells, int stride, double theta,
+                            const std::vector<double>* weight,
+                            std::vector<double>& out) {
+    const double ratio = (1.0 - theta) / theta;
+    const bool   use_old = !q_old.empty() && ratio > 0.0;
+    if (q_new.empty() && !use_old) return;
+    for (int c = 0; c < cells; ++c) {
+        const double w = weight ? (*weight)[c] : 1.0;
+        for (int g = 0; g < groups; ++g) {
+            double q = q_new.empty() ? 0.0 : q_new[c * groups + g];
+            if (use_old) q += ratio * q_old[c * groups + g];
+            out[g * stride + c] += q * w;
+        }
+    }
+}
+
 /// Advance the precursors in place with the closed-form theta update, using the
 /// production rate of the just-computed flux (`production`, i.e. `F^{n+1}`) and,
 /// for theta < 1, that of the flux the step started from (`production_old`).
@@ -818,7 +876,7 @@ PowerResult power_iteration(int total, double epsilon, int max_outer,
 }
 
 // ============================================================================
-// Matrix-free Jacobi-preconditioned Conjugate Gradient  (Option B prototype)
+// Matrix-free Jacobi-preconditioned Conjugate Gradient
 // ============================================================================
 
 /// Solve a symmetric-positive-definite system `A x = rhs` matrix-free, using
@@ -843,13 +901,20 @@ int cg_solve(int n,
              double tol, int max_it,
              ApplyA apply_A,
              bool& converged) {
+    // A is nonsingular, so a zero right-hand side - a group nothing scatters or
+    // fissions into - has exactly x = 0.  Iterating there would stop at an
+    // absolute residual instead, leaving round-off of either sign behind.
+    const double bnorm = norm2(rhs);
+    if (bnorm == 0.0) {
+        x.assign(static_cast<std::size_t>(n), 0.0);
+        converged = true;
+        return 0;
+    }
+
     std::vector<double> r(n), z(n), p(n), Ap(n);
 
     apply_A(x, Ap);
     for (int i = 0; i < n; ++i) r[i] = rhs[i] - Ap[i];
-
-    double bnorm = norm2(rhs);
-    if (bnorm == 0.0) bnorm = 1.0;
 
     for (int i = 0; i < n; ++i) z[i] = r[i] / diag[i];
     p = z;
@@ -879,6 +944,14 @@ int cg_solve(int n,
         rz = rz_new;
     }
     return it;
+}
+
+/// Tolerance of a within-group CG solve, relative to its right-hand side, for a
+/// solver whose own tolerance is `epsilon`.  It sits well below `epsilon`,
+/// because that bounds the sweep-to-sweep change, which is only a proxy for the
+/// error.
+inline double cg_tolerance(double epsilon) {
+    return epsilon * 1e-2 < 1e-9 ? epsilon * 1e-2 : 1e-9;
 }
 
 /// Ends an inner sweep loop once it has hit round-off.
@@ -917,12 +990,13 @@ private:
     double best_    = std::numeric_limits<double>::infinity();
 };
 
-/// Read a boolean from the environment: true unless unset/empty or starting with
-/// one of `0 f F n N`.  Used to pick the inner linear solver at runtime
-/// (`NDIFFUSION_KEIG_CG=1`) without recompiling, for A/B benchmarking.
-inline bool env_flag(const char* name) {
+/// Read a boolean from the environment: `fallback` when unset or empty, false
+/// when it starts with one of `0 f F n N`, true otherwise.  Used to pick the
+/// k-eigenvalue inner solver at runtime (`NDIFFUSION_KEIG_CG=0` for
+/// Gauss-Seidel) without recompiling, for A/B benchmarking.
+inline bool env_flag(const char* name, bool fallback) {
     const char* v = std::getenv(name);
-    if (!v || v[0] == '\0') return false;
+    if (!v || v[0] == '\0') return fallback;
     const char c = v[0];
     return !(c == '0' || c == 'f' || c == 'F' || c == 'n' || c == 'N');
 }

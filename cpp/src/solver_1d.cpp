@@ -410,7 +410,8 @@ TimeDependentSolver::TimeDependentSolver(
     DelayedNeutronData             delayed,
     std::vector<double>            initial_precursors,
     double theta,
-    std::vector<BoundaryCondition> bc_left
+    std::vector<BoundaryCondition> bc_left,
+    std::vector<double>            source
 ):
       mats_      (std::move(mats)),
       medium_map_(std::move(medium_map)),
@@ -449,6 +450,8 @@ TimeDependentSolver::TimeDependentSolver(
     validate_increasing(edges_x_, "edges_x");
     validate_material_ids(medium_map_, mats_.n_mat, "medium_map");
     validate_theta(theta_);
+    validate_source(source, cells_, groups_);
+    source_ = std::move(source);
 
     compute_geometry(geom_, edges_x_, surface_area_, volume_);
     build_tridiagonals(mats_, medium_map_, edges_x_,
@@ -524,6 +527,11 @@ void TimeDependentSolver::set_theta(double theta) {
     theta_ = theta;
 }
 
+void TimeDependentSolver::set_source(std::vector<double> source) {
+    validate_source(source, cells_, groups_);
+    source_ = std::move(source);
+}
+
 void TimeDependentSolver::update_materials(Materials mats) {
     if (mats.n_mat != mats_.n_mat || mats.n_groups != mats_.n_groups)
         throw std::invalid_argument(
@@ -592,6 +600,7 @@ void TimeDependentSolver::explicit_residual(const std::vector<double>& phi_old,
 //     = 1/(theta*v_g*dt) phi_g^n
 //       + chi_eff,g * sum_gp( nu_sigf_gp * phi_gp^{n+1} )  [fission, implicit]
 //       + Q_d,g                                            [delayed: C^n, F^n]
+//       + S_g^{n+1} + ((1-theta)/theta) * S_g^n            [external source]
 //       + sum_{gp!=g} sig_s(g<-gp) * phi_gp^{n+1}          [scatter, implicit GS]
 //       + ((1-theta)/theta) * E_g                          [explicit residual]
 //
@@ -606,6 +615,16 @@ void TimeDependentSolver::explicit_residual(const std::vector<double>& phi_old,
 // each step; the base tridiagonals are left unchanged for reuse.
 
 void TimeDependentSolver::step(double dt) {
+    advance(dt, nullptr);
+}
+
+void TimeDependentSolver::step(double dt, const std::vector<double>& source) {
+    validate_source(source, cells_, groups_);
+    advance(dt, &source);
+}
+
+void TimeDependentSolver::advance(double dt,
+                                  const std::vector<double>* source_end) {
     validate_dt(dt);
 
     const std::vector<double> phi_old = phi_;
@@ -624,6 +643,8 @@ void TimeDependentSolver::step(double dt) {
     accumulate_delayed_source(delayed_, medium_map_, groups_, cells_, N_,
                               dt, theta_, /*weight=*/nullptr, precursors_,
                               production_old, qd);
+    add_step_source(source_end ? *source_end : source_, source_,
+                    groups_, cells_, N_, theta_, /*weight=*/nullptr, qd);
 
     // Explicit half of the theta weighting.  Skipped entirely at theta = 1.
     std::vector<double> expl;
@@ -695,6 +716,7 @@ void TimeDependentSolver::step(double dt) {
                           production, production_old, precursors_);
     }
 
+    if (source_end) source_ = *source_end;
     time_  += dt;
     steps_ += 1;
 
