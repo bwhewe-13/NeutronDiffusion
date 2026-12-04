@@ -33,9 +33,11 @@ per group.
 
 ## Solving the system
 
-Each group's system is solved by line relaxation: the cells of each row along
-$x$ form a tridiagonal system, solved directly with the Thomas algorithm, with
-the $y$ neighbors taken from their latest values. The sweep over rows repeats
-inside a Gauss-Seidel iteration over the groups. The k-eigenvalue solver can use
-a Jacobi-preconditioned conjugate gradient solve of each group's system instead
-(`use_cg=True`); see {doc}`iteration`.
+Multiplying each row by its cell volume makes each group's system symmetric -
+both sides of a face reduce to $D_{\text{harm}}\,A/\Delta$ - with the right
+and top boundary ghosts eliminated into the diagonal. That system is solved by
+Jacobi-preconditioned conjugate gradients inside a Gauss-Seidel iteration over
+the groups. With `use_cg=False` it is solved by line relaxation instead: the
+cells of each row along $x$ form a tridiagonal system, solved directly with the
+Thomas algorithm, with the $y$ neighbors taken from their latest values. See
+{doc}`iteration`.

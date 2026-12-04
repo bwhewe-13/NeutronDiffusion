@@ -644,10 +644,11 @@ PYBIND11_MODULE(_core, m) {
         .def_property_readonly("n_cells",  &KEigenSolver2D::n_cells)
         .def_property_readonly("n_groups", &KEigenSolver2D::n_groups)
         .def("set_use_cg", &KEigenSolver2D::set_use_cg, py::arg("use_cg"),
-             "Select the within-group inner solver: False = line-TDMA\n"
-             "Gauss-Seidel; True = matrix-free Jacobi-preconditioned CG.\n"
-             "Also a constructor argument; the NDIFFUSION_KEIG_CG env var\n"
-             "sets the default when neither is given.");
+             "Select the within-group inner solver: True (the default) =\n"
+             "matrix-free Jacobi-preconditioned CG; False = line-TDMA\n"
+             "Gauss-Seidel.  Also a constructor argument; when neither is\n"
+             "given, NDIFFUSION_KEIG_CG=0 in the environment selects\n"
+             "Gauss-Seidel.");
 
     // ------------------------------------------------------------------
     // TimeDependentSolver2D
@@ -657,7 +658,9 @@ PYBIND11_MODULE(_core, m) {
         "on a structured Cartesian or RZ mesh.\n\n"
         "Uses theta-weighted time differencing with an implicit fission source\n"
         "and delayed neutron precursors integrated in closed form.\n"
-        "Materials.velocity must be set (neutron speed per group, cm/s).\n\n"
+        "Materials.velocity must be set (neutron speed per group, cm/s).\n"
+        "Each group's spatial solve is Jacobi-preconditioned CG, or line-TDMA\n"
+        "Gauss-Seidel with use_cg=False.\n\n"
         "Pass `delayed` to enable delayed neutron precursors; with the default\n"
         "empty data the solver reduces to prompt-only kinetics.\n\n"
         "An external source S(t) per unit volume can be given at construction\n"
@@ -701,7 +704,7 @@ PYBIND11_MODULE(_core, m) {
              py::arg("bc_x_left")    = std::vector<BoundaryCondition>{},
              py::arg("bc_y_bottom")  = std::vector<BoundaryCondition>{},
              py::arg("source")       = py::none(),
-             py::arg("use_cg")       = false)
+             py::arg("use_cg")       = true)
         .def("result", &TimeDependentSolver2D::result,
              "Return the current state as a TimeDependentResult.")
         .def("update_materials", &TimeDependentSolver2D::update_materials,
@@ -737,7 +740,9 @@ PYBIND11_MODULE(_core, m) {
         "Matrix-free 2-D multigroup neutron diffusion fixed-source solver\n"
         "on a structured Cartesian or RZ mesh.\n\n"
         "Solves  A phi = q  where q is a user-supplied volumetric source.\n"
-        "No fission or power iteration is performed.\n\n"
+        "No fission or power iteration is performed.  Each group's spatial\n"
+        "solve is Jacobi-preconditioned CG, or line-TDMA Gauss-Seidel with\n"
+        "use_cg=False.\n\n"
         "source: (nx*ny, n_groups), or flat in the same row-major order.\n"
         "Robin BCs, one per group: bc_x on the right (x=nx) edge, bc_y on the\n"
         "top (y=ny), bc_x_left on the left (x=0) and bc_y_bottom on the bottom\n"
@@ -765,7 +770,7 @@ PYBIND11_MODULE(_core, m) {
              py::arg("verbose")   = false,
              py::arg("bc_x_left")   = std::vector<BoundaryCondition>{},
              py::arg("bc_y_bottom") = std::vector<BoundaryCondition>{},
-             py::arg("use_cg")      = false)
+             py::arg("use_cg")      = true)
         .def("solve", [](const FixedSourceSolver2D& s, py::handle source) {
                  auto q = per_cell(source, s.n_cells(), s.n_groups(), "source");
                  py::gil_scoped_release release;
@@ -783,7 +788,8 @@ PYBIND11_MODULE(_core, m) {
     py::class_<KEigenSolverUnstructured2D>(m, "KEigenSolverUnstructured2D",
         "Matrix-free 2-D multigroup neutron diffusion k-eigenvalue solver\n"
         "on an unstructured polygonal mesh.\n\n"
-        "Uses cell-centered finite-volume method with point Gauss-Seidel.\n\n"
+        "Uses a cell-centered finite-volume method.  Each group's spatial solve\n"
+        "is Jacobi-preconditioned CG, or point Gauss-Seidel with use_cg=False.\n\n"
         "result.flux has shape (n_cells, n_groups).\n\n"
         "bc has size n_bc_types * n_groups; bc[tag*G+g] is the BC for\n"
         "tag 'tag', group g.  Boundary faces with no matching bc_tag use tag 0.\n\n"
@@ -810,10 +816,11 @@ PYBIND11_MODULE(_core, m) {
         .def_property_readonly("n_groups", &KEigenSolverUnstructured2D::n_groups)
         .def("set_use_cg", &KEigenSolverUnstructured2D::set_use_cg,
              py::arg("use_cg"),
-             "Select the within-group inner solver: False = point\n"
-             "Gauss-Seidel; True = matrix-free Jacobi-preconditioned CG.\n"
-             "Also a constructor argument; the NDIFFUSION_KEIG_CG env var\n"
-             "sets the default when neither is given.");
+             "Select the within-group inner solver: True (the default) =\n"
+             "matrix-free Jacobi-preconditioned CG; False = point\n"
+             "Gauss-Seidel.  Also a constructor argument; when neither is\n"
+             "given, NDIFFUSION_KEIG_CG=0 in the environment selects\n"
+             "Gauss-Seidel.");
 
     // ------------------------------------------------------------------
     // TimeDependentSolverUnstructured2D
@@ -824,7 +831,9 @@ PYBIND11_MODULE(_core, m) {
         "on an unstructured polygonal mesh.\n\n"
         "Uses theta-weighted time differencing with an implicit fission source\n"
         "and delayed neutron precursors integrated in closed form.\n"
-        "Materials.velocity must be set (neutron speed per group, cm/s).\n\n"
+        "Materials.velocity must be set (neutron speed per group, cm/s).\n"
+        "Each group's spatial solve is Jacobi-preconditioned CG, or point\n"
+        "Gauss-Seidel with use_cg=False.\n\n"
         "Precursor concentrations are stored per unit volume, matching the\n"
         "volumetric source convention of the fixed-source solver.  So is the\n"
         "external source S(t), which can be given at construction (`source`),\n"
@@ -856,7 +865,7 @@ PYBIND11_MODULE(_core, m) {
              py::arg("initial_precursors") = py::none(),
              py::arg("theta")        = 1.0,
              py::arg("source")       = py::none(),
-             py::arg("use_cg")       = false)
+             py::arg("use_cg")       = true)
         .def("result", &TimeDependentSolverUnstructured2D::result,
              "Return the current state as a TimeDependentResult.")
         .def("update_materials",
@@ -893,8 +902,10 @@ PYBIND11_MODULE(_core, m) {
         "FixedSourceSolverUnstructured2D",
         "Matrix-free 2-D multigroup neutron diffusion fixed-source solver\n"
         "on an unstructured polygonal mesh.\n\n"
-        "Solves  A phi = q  using point SOR with relaxation factor omega\n"
-        "(omega = 1 is plain Gauss-Seidel).\n\n"
+        "Solves  A phi = q  with a block Gauss-Seidel sweep over the groups and\n"
+        "Jacobi-preconditioned CG for each group's spatial solve.  With\n"
+        "use_cg=False the spatial solve is point SOR with relaxation factor\n"
+        "omega (omega = 1 is plain Gauss-Seidel); CG does not use omega.\n\n"
         "source: (n_cells, n_groups), or flat in the same row-major order.\n"
         "Source values are volumetric; the solver multiplies by cell_area\n"
         "internally to form the volume-integrated RHS.\n\n"
@@ -911,7 +922,7 @@ PYBIND11_MODULE(_core, m) {
              py::arg("max_inner") = 200,
              py::arg("omega")     = 1.0,
              py::arg("verbose")   = false,
-             py::arg("use_cg")    = false)
+             py::arg("use_cg")    = true)
         .def("solve", [](const FixedSourceSolverUnstructured2D& s, py::handle source) {
                  auto q = per_cell(source, s.n_cells(), s.n_groups(), "source");
                  py::gil_scoped_release release;

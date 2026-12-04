@@ -187,7 +187,7 @@ solver.run(1e-3, 100)                # second order from here on
 
 ## Choosing `dt` and `max_inner`
 
-With an implicit fission source, the inner Gauss-Seidel sweep resolves the
+With an implicit fission source, the inner sweep over the groups resolves the
 multiplication as well as the scatter coupling, and only the $1/(v_g\Delta t)$
 diagonal term keeps that iteration contracting. When $1/(v\Delta t) \ll
 \Sigma_r$, a near-critical problem converges at roughly $k$ per sweep.

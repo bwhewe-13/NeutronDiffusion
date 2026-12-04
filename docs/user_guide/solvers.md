@@ -44,13 +44,14 @@ iterations, `max_outer` caps the power iterations and `max_inner` the inner
 sweeps of each one. The result is a `DiffusionResult` with `flux`, `keff`,
 `iterations`, `residual` and `converged`.
 
-The inner solve differs by mesh. The structured solvers use tridiagonal (Thomas)
-solves - along the mesh in 1-D, along x lines in 2-D - inside a Gauss-Seidel
-sweep over energy groups. The unstructured solver uses point Gauss-Seidel over
-the cells. The 2-D k-eigenvalue solvers also have a matrix-free, Jacobi
-preconditioned conjugate gradient inner solver, chosen with `use_cg=True` or
-`set_use_cg(True)`; the `NDIFFUSION_KEIG_CG=1` environment variable makes it the
-default.
+Every solver sweeps the energy groups in turn (Gauss-Seidel). Within a group
+the 1-D solvers use a direct tridiagonal (Thomas) solve, and the 2-D ones a
+matrix-free, Jacobi-preconditioned conjugate gradient solve. All six 2-D
+solvers take `use_cg=False` to use the older relaxation sweeps instead - line
+relaxation on a structured mesh, point Gauss-Seidel on an unstructured one - and
+on the k-eigenvalue solvers `NDIFFUSION_KEIG_CG=0` in the environment does the
+same when `use_cg` is not given. {doc}`../theory/iteration` explains why the
+sweeps are no longer the default.
 
 ## Fixed source
 
@@ -67,10 +68,10 @@ flux = fixed.solve(source).flux
 ```
 
 The source is per unit volume, shaped `(n_cells, n_groups)` or flat. The same
-solver can be called with any number of sources. The unstructured fixed-source
-solver uses point successive over-relaxation, with the relaxation factor
-`omega` (default 1, plain Gauss-Seidel); values around 1.8 to 1.9 usually
-converge much faster on fine meshes.
+solver can be called with any number of sources. With `use_cg=False` the
+unstructured fixed-source solver uses point successive over-relaxation, with the
+relaxation factor `omega` (default 1, plain Gauss-Seidel); the conjugate
+gradient solve does not use it.
 
 ## Time dependent
 

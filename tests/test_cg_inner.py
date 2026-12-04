@@ -1,5 +1,6 @@
 """
-Within-group CG in the 2-D fixed-source and time-dependent solvers.
+Within-group CG, the default inner solver of the 2-D fixed-source and
+time-dependent solvers.
 
 CG replaces only the spatial solve inside the same block Gauss-Seidel sweep over
 the groups, so on a converged problem it must reproduce the Gauss-Seidel / SOR
@@ -58,15 +59,16 @@ class TestFixedSourceStructured:
         n = 24
         q = source(n * n)
         m = two_group(upscatter)
-        gs = structured_fs(m, n, 60.0, epsilon=1e-13, max_inner=100000).solve(q)
-        cg = structured_fs(m, n, 60.0, use_cg=True).solve(q)
+        gs = structured_fs(m, n, 60.0, epsilon=1e-13, max_inner=100000,
+                           use_cg=False).solve(q)
+        cg = structured_fs(m, n, 60.0).solve(q)
         assert cg.converged
         assert rel(cg.flux, gs.flux) < 1e-9
 
     def test_downscatter_needs_two_sweeps(self):
         """Exact group solves leave nothing for a second sweep to change."""
         n = 16
-        r = structured_fs(two_group(), n, 60.0, use_cg=True).solve(source(n * n))
+        r = structured_fs(two_group(), n, 60.0).solve(source(n * n))
         assert r.converged
         assert r.iterations == 2
         assert r.residual == 0.0
@@ -81,7 +83,7 @@ class TestFixedSourceStructured:
             return nd.FixedSourceSolver2D(m, [0] * (n * n), e, e, nd.Geometry2D.RZ,
                                           [VAC] * 2, [VAC] * 2, **kw).solve(q).flux
 
-        assert rel(solve(use_cg=True), solve(epsilon=1e-13, max_inner=100000)) < 1e-9
+        assert rel(solve(), solve(epsilon=1e-13, max_inner=100000, use_cg=False)) < 1e-9
 
 
 class TestFixedSourceUnstructured:
@@ -92,31 +94,30 @@ class TestFixedSourceUnstructured:
         q = source(nc)
         m = two_group(1e-3)
         sor = nd.FixedSourceSolverUnstructured2D(m, mesh, [VAC] * 2, epsilon=1e-13,
-                                                 max_inner=100000, omega=1.7).solve(q)
-        cg = nd.FixedSourceSolverUnstructured2D(m, mesh, [VAC] * 2,
-                                                use_cg=True).solve(q)
+                                                 max_inner=100000, omega=1.7,
+                                                 use_cg=False).solve(q)
+        cg = nd.FixedSourceSolverUnstructured2D(m, mesh, [VAC] * 2).solve(q)
         assert cg.converged
         assert rel(cg.flux, sor.flux) < 1e-8
 
     def test_omega_is_ignored_by_cg(self):
         mesh = triangle_mesh(10, 10, 60.0, 60.0)
         q = source(len(mesh.cell_offsets) - 1)
-        a = nd.FixedSourceSolverUnstructured2D(two_group(), mesh, [VAC] * 2,
-                                               use_cg=True).solve(q)
+        a = nd.FixedSourceSolverUnstructured2D(two_group(), mesh, [VAC] * 2).solve(q)
         b = nd.FixedSourceSolverUnstructured2D(two_group(), mesh, [VAC] * 2,
-                                               omega=1.95, use_cg=True).solve(q)
+                                               omega=1.95).solve(q)
         np.testing.assert_array_equal(a.flux, b.flux)
 
 
-def test_cg_fixed_source_is_converged_where_the_sweep_only_looks_it():
+def test_fixed_source_is_converged_where_the_sweep_only_looks_it():
     """At a default epsilon the line sweep stops on a small change with the
     flux still well off; CG's answer is the converged one."""
     n = 80
     q = np.ones((n * n, 2))
     m = two_group(1e-3)
-    ref = structured_fs(m, n, 80.0, epsilon=1e-12, use_cg=True).solve(q).flux
-    cg = structured_fs(m, n, 80.0, use_cg=True).solve(q)
-    gs = structured_fs(m, n, 80.0, max_inner=100000).solve(q)
+    ref = structured_fs(m, n, 80.0, epsilon=1e-12).solve(q).flux
+    cg = structured_fs(m, n, 80.0).solve(q)
+    gs = structured_fs(m, n, 80.0, max_inner=100000, use_cg=False).solve(q)
     assert cg.converged and gs.converged
     assert rel(cg.flux, ref) < 1e-9
     assert rel(gs.flux, ref) > 1e-7
@@ -172,7 +173,7 @@ def test_transient_matches_gauss_seidel(kind, theta, with_source):
 
 
 @pytest.mark.parametrize("kind", ["structured", "quad"])
-def test_cg_transient_is_converged_at_the_default_epsilon(kind):
+def test_transient_is_converged_at_the_default_epsilon(kind):
     ref = transient(kind, True, 1e-12, 2000, n=30)
     cg = transient(kind, True, 1e-6, 50, n=30)
     for s in (ref, cg):

@@ -607,6 +607,7 @@ class TestIterationCount:
             bc_y=[zero_flux()] * 2,
             epsilon=1e-14,
             max_inner=4,
+            use_cg=False,
         )
         with pytest.warns(nd.ConvergenceWarning, match="max_inner=4"):
             res = solver.solve([1.0] * (n * n * 2))
@@ -621,6 +622,7 @@ class TestIterationCount:
             bc=[zero_flux()] * 2,
             epsilon=1e-14,
             max_inner=5,
+            use_cg=False,
         )
         with pytest.warns(nd.ConvergenceWarning, match="max_inner=5"):
             res = solver.solve([1.0] * (n * n * 2))
@@ -639,6 +641,7 @@ class TestIterationCount:
             epsilon=1e-12,
             max_inner=100000,
             omega=1.95,
+            use_cg=False,
         )
         with pytest.warns(nd.ConvergenceWarning, match="diverged"):
             res = solver.solve([1.0] * solver.n_cells)

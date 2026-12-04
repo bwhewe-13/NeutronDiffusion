@@ -23,6 +23,20 @@ All notable changes to ndiffusion are recorded here. The format follows
   Jacobi-preconditioned CG instead of a line or point sweep, and `omega` is not
   used by it.
 
+### Changed
+
+- CG is now the default inner solver of all six 2-D solvers; `use_cg=False`
+  selects the line and point sweeps. A sweep stops when the flux changes by
+  less than `epsilon`, which on a fine mesh can be far from converged: a
+  two-group 80 x 80 fixed-source solve stopped 1.4e-6 from the solution, and
+  twenty 1e-4 s steps on a 120 x 120 transient drifted 2e-3 from the converged
+  one. CG is also faster from moderate meshes up - 18x on a 200 x 200
+  fixed-source problem, 3x over SOR at `omega = 1.8` on 80 x 80 triangles - and
+  needs no `omega`. The exception is a transient at small `dt`, where the sweeps
+  end after a few cheap passes: there CG costs 3-5x more per step, which is
+  what converging the step costs. On the k-eigenvalue solvers
+  `NDIFFUSION_KEIG_CG=0` selects Gauss-Seidel when `use_cg` is not given.
+
 ### Fixed
 
 - A CG group solve with a zero right-hand side - a group that nothing scatters

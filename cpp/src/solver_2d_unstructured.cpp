@@ -927,7 +927,7 @@ KEigenSolverUnstructured2D::KEigenSolverUnstructured2D(
       max_inner_ (max_inner),
       verbose_   (verbose),
       use_cg_    (use_cg.value_or(
-                      ndiffusion::detail::env_flag("NDIFFUSION_KEIG_CG"))),
+                      ndiffusion::detail::env_flag("NDIFFUSION_KEIG_CG", true))),
       n_cells_   (0),
       groups_    (mats_.n_groups)
 {
@@ -1037,7 +1037,7 @@ bool KEigenSolverUnstructured2D::solve_A_gs(
 }
 
 // ============================================================================
-// KEigenSolverUnstructured2D - linear solve  (Option B: within-group CG)
+// KEigenSolverUnstructured2D - linear solve  (within-group CG)
 //
 // Block Gauss-Seidel over energy groups; each within-group SPD system is solved
 // with matrix-free Jacobi-preconditioned CG. The FVM operator is already

@@ -1,6 +1,7 @@
 """
-A/B regression for the Option B prototype: matrix-free Jacobi-preconditioned CG
-as the within-group inner solver, versus the default Gauss-Seidel.
+A/B regression for the k-eigenvalue inner solvers: matrix-free
+Jacobi-preconditioned CG within each group (the default) versus the Gauss-Seidel
+sweeps.
 
 The CG path is a drop-in replacement for the spatial inner solve inside the same
 power iteration, so for a *converged* problem it must reproduce the GS keff and
@@ -10,9 +11,9 @@ flux shape to tight tolerance. These tests:
   2. Assert CG keff is stable under mesh refinement with default settings
      (the property the O(n^2) GS sweep struggles with - see solver_2d.hpp).
 
-The inner solver is selected per-instance with `set_use_cg(True/False)`; the
-default (and the existing suite) is unaffected. It can also be forced globally
-with the NDIFFUSION_KEIG_CG environment variable.
+The inner solver is selected per-instance with `set_use_cg(True/False)`. When a
+solver is not given one, NDIFFUSION_KEIG_CG=0 in the environment selects
+Gauss-Seidel.
 """
 
 import warnings

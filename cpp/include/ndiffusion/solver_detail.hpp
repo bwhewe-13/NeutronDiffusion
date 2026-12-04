@@ -876,7 +876,7 @@ PowerResult power_iteration(int total, double epsilon, int max_outer,
 }
 
 // ============================================================================
-// Matrix-free Jacobi-preconditioned Conjugate Gradient  (Option B prototype)
+// Matrix-free Jacobi-preconditioned Conjugate Gradient
 // ============================================================================
 
 /// Solve a symmetric-positive-definite system `A x = rhs` matrix-free, using
@@ -990,12 +990,13 @@ private:
     double best_    = std::numeric_limits<double>::infinity();
 };
 
-/// Read a boolean from the environment: true unless unset/empty or starting with
-/// one of `0 f F n N`.  Used to pick the inner linear solver at runtime
-/// (`NDIFFUSION_KEIG_CG=1`) without recompiling, for A/B benchmarking.
-inline bool env_flag(const char* name) {
+/// Read a boolean from the environment: `fallback` when unset or empty, false
+/// when it starts with one of `0 f F n N`, true otherwise.  Used to pick the
+/// k-eigenvalue inner solver at runtime (`NDIFFUSION_KEIG_CG=0` for
+/// Gauss-Seidel) without recompiling, for A/B benchmarking.
+inline bool env_flag(const char* name, bool fallback) {
     const char* v = std::getenv(name);
-    if (!v || v[0] == '\0') return false;
+    if (!v || v[0] == '\0') return fallback;
     const char c = v[0];
     return !(c == '0' || c == 'f' || c == 'F' || c == 'n' || c == 'N');
 }

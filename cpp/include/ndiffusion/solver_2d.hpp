@@ -126,7 +126,7 @@ public:
         // cap so refined/multi-group keff problems converge rather than warn.
         int    max_inner = 1000,
         bool   verbose   = false,
-        // Inner solver: unset = NDIFFUSION_KEIG_CG env var (GS if absent);
+        // Inner solver: unset = NDIFFUSION_KEIG_CG env var (CG if absent);
         // true = within-group Jacobi-PCG; false = line-TDMA Gauss-Seidel.
         std::optional<bool> use_cg = std::nullopt,
         std::vector<BoundaryCondition> bc_x_left   = {},
@@ -141,10 +141,10 @@ public:
      */
     DiffusionResult solve();
 
-    /// Select the inner within-group linear solver (Option B prototype).
-    /// `false` (default) = line-TDMA Gauss-Seidel; `true` = matrix-free
-    /// Jacobi-preconditioned CG on the symmetrized within-group operator.
-    /// Default is taken from the `NDIFFUSION_KEIG_CG` environment variable.
+    /// Select the inner within-group linear solver.  `true` (the default) =
+    /// matrix-free Jacobi-preconditioned CG on the symmetrized within-group
+    /// operator; `false` = line-TDMA Gauss-Seidel.  When the constructor is not
+    /// given one, the `NDIFFUSION_KEIG_CG` environment variable can set it.
     void set_use_cg(bool v) { use_cg_ = v; }
 
     /// Number of spatial cells - the rows of the flux array.
@@ -241,8 +241,8 @@ public:
      * @param source External source at t = 0 per unit volume,
      *        `[nx*ny * n_groups]` row-major, held until changed (see
      *        `set_source`).  Empty (the default) means none.
-     * @param use_cg Within-group solver of each sweep: true = Jacobi-
-     *        preconditioned CG, false = line-TDMA Gauss-Seidel.
+     * @param use_cg Within-group solver of each sweep: true (the default) =
+     *        Jacobi-preconditioned CG, false = line-TDMA Gauss-Seidel.
      * @throws std::invalid_argument if `theta` is outside `[0.5, 1]`, or on any
      *         of the usual shape and validation failures.
      */
@@ -264,7 +264,7 @@ public:
         std::vector<BoundaryCondition> bc_x_left   = {},
         std::vector<BoundaryCondition> bc_y_bottom = {},
         std::vector<double>            source      = {},
-        bool   use_cg    = false
+        bool   use_cg    = true
     );
 
     /**
@@ -460,8 +460,8 @@ private:
  * to reflective.
  *
  * Groups are swept by block Gauss-Seidel.  Within a group the spatial solve is
- * either line-TDMA Gauss-Seidel or, with `use_cg`, matrix-free
- * Jacobi-preconditioned CG on the symmetrized operator, as in KEigenSolver2D.
+ * matrix-free Jacobi-preconditioned CG on the symmetrized operator, as in
+ * KEigenSolver2D, or with `use_cg = false` line-TDMA Gauss-Seidel.
  */
 class FixedSourceSolver2D {
 public:
@@ -480,8 +480,9 @@ public:
      *                   group; empty (the default) means reflective.
      * @param bc_y_bottom Robin BC for the bottom y-face, likewise.  In RZ it
      *                   must stay reflective when the mesh starts at r = 0.
-     * @param use_cg     Within-group solver: true = Jacobi-preconditioned CG,
-     *                   false = line-TDMA Gauss-Seidel.
+     * @param use_cg     Within-group solver: true (the default) =
+     *                   Jacobi-preconditioned CG, false = line-TDMA
+     *                   Gauss-Seidel.
      */
     FixedSourceSolver2D(
         Materials                      mats,
@@ -496,7 +497,7 @@ public:
         bool   verbose   = false,
         std::vector<BoundaryCondition> bc_x_left   = {},
         std::vector<BoundaryCondition> bc_y_bottom = {},
-        bool   use_cg    = false
+        bool   use_cg    = true
     );
 
     /**
@@ -587,7 +588,7 @@ public:
         // cap so refined/multi-group keff problems converge rather than warn.
         int    max_inner = 1000,
         bool   verbose   = false,
-        // Inner solver: unset = NDIFFUSION_KEIG_CG env var (GS if absent);
+        // Inner solver: unset = NDIFFUSION_KEIG_CG env var (CG if absent);
         // true = within-group Jacobi-PCG; false = point Gauss-Seidel.
         std::optional<bool> use_cg = std::nullopt
     );
@@ -600,11 +601,11 @@ public:
      */
     DiffusionResult solve();
 
-    /// Select the inner within-group linear solver (Option B prototype).
-    /// `false` (default) = point Gauss-Seidel; `true` = matrix-free
-    /// Jacobi-preconditioned CG. The unstructured FVM operator is already
-    /// volume-integrated and symmetric, so no symmetrization step is needed.
-    /// Default is taken from the `NDIFFUSION_KEIG_CG` environment variable.
+    /// Select the inner within-group linear solver.  `true` (the default) =
+    /// matrix-free Jacobi-preconditioned CG; `false` = point Gauss-Seidel.  The
+    /// unstructured FVM operator is already volume-integrated and symmetric, so
+    /// no symmetrization step is needed.  When the constructor is not given
+    /// one, the `NDIFFUSION_KEIG_CG` environment variable can set it.
     void set_use_cg(bool v) { use_cg_ = v; }
 
     /// Number of spatial cells - the rows of the flux array.
@@ -694,8 +695,8 @@ public:
      * @param source External source at t = 0 per unit volume,
      *        `[n_cells * n_groups]` row-major, held until changed (see
      *        `set_source`).  Empty (the default) means none.
-     * @param use_cg Within-group solver of each sweep: true = Jacobi-
-     *        preconditioned CG, false = point Gauss-Seidel.
+     * @param use_cg Within-group solver of each sweep: true (the default) =
+     *        Jacobi-preconditioned CG, false = point Gauss-Seidel.
      * @throws std::invalid_argument if `theta` is outside `[0.5, 1]`, or on any
      *         of the usual shape and validation failures.
      */
@@ -711,7 +712,7 @@ public:
         std::vector<double>            initial_precursors = {},
         double theta     = 1.0,
         std::vector<double>            source = {},
-        bool   use_cg    = false
+        bool   use_cg    = true
     );
 
     /**
@@ -893,8 +894,9 @@ private:
  * @brief Matrix-free 2-D multigroup neutron diffusion fixed-source solver
  *        on an unstructured triangular/quadrilateral mesh.
  *
- * Solves  A phi = q  by point SOR, or with `use_cg` by block Gauss-Seidel over
- * the groups with each within-group system solved by Jacobi-preconditioned CG.
+ * Solves  A phi = q  by block Gauss-Seidel over the groups with each
+ * within-group system solved by Jacobi-preconditioned CG, or with
+ * `use_cg = false` by point SOR.
  *
  * Source layout: [n_cells * n_groups], row-major: `source[c*G+g]`.
  * Values are volumetric; the solver multiplies by cell_area internally
@@ -918,8 +920,9 @@ public:
      *                   triangles); the solve then stops early, warns and
      *                   returns converged = false.  Not used by the CG path.
      * @param verbose    Print iteration diagnostics if true.
-     * @param use_cg     Within-group solver: true = Jacobi-preconditioned CG,
-     *                   false = point SOR with relaxation `omega`.
+     * @param use_cg     Within-group solver: true (the default) =
+     *                   Jacobi-preconditioned CG, false = point SOR with
+     *                   relaxation `omega`.
      */
     FixedSourceSolverUnstructured2D(
         Materials                      mats,
@@ -929,7 +932,7 @@ public:
         int    max_inner = 200,
         double omega     = 1.0,
         bool   verbose   = false,
-        bool   use_cg    = false
+        bool   use_cg    = true
     );
 
     /**

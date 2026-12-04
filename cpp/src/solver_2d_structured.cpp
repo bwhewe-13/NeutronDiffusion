@@ -342,7 +342,7 @@ KEigenSolver2D::KEigenSolver2D(
       max_inner_ (max_inner),
       verbose_   (verbose),
       use_cg_    (use_cg.value_or(
-                      ndiffusion::detail::env_flag("NDIFFUSION_KEIG_CG"))),
+                      ndiffusion::detail::env_flag("NDIFFUSION_KEIG_CG", true))),
       nx_        (static_cast<int>(edges_x_.size()) - 1),
       ny_        (static_cast<int>(edges_y_.size()) - 1),
       groups_    (mats_.n_groups)
@@ -479,7 +479,7 @@ bool KEigenSolver2D::solve_A_gs(
 }
 
 // ============================================================================
-// KEigenSolver2D - linear solve  A * phi = b  (Option B: within-group CG)
+// KEigenSolver2D - linear solve  A * phi = b  (within-group CG)
 //
 // Block Gauss-Seidel over energy groups (for the non-symmetric scatter
 // coupling); each within-group SPD system is solved directly with matrix-free

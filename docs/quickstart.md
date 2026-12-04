@@ -102,15 +102,11 @@ mats = nd.materials.two_group([
 mesh = layouts.cartesian_mesh(width=100.0, h=2.5, orientation="quarter")
 bc = layouts.boundary_conditions(mesh, D=[1.4, 0.4], albedo=0.0)
 
-solver = nd.FixedSourceSolverUnstructured2D(mats, mesh, bc, epsilon=1e-10,
-                                            max_inner=5000, omega=1.9)
+solver = nd.FixedSourceSolverUnstructured2D(mats, mesh, bc, epsilon=1e-10)
 source = np.zeros((solver.n_cells, 2))
 source[:, 0] = 1.0                       # fast source, per unit volume
 result = solver.solve(source)
 ```
-
-`omega` is the over-relaxation factor of the point SOR sweep; `omega = 1` is
-plain Gauss-Seidel.
 
 The flux from the two 2-D problems:
 
